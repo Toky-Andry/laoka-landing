@@ -1,7 +1,7 @@
 'use client';
 import { Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { APK_FILE } from '@/lib/config';
+import { APK_FILE, APP } from '@/lib/config';
 
 const DELAY = 1200; // doit rester égal à la durée de .bar-fill
 
@@ -12,6 +12,12 @@ export default function AutoDownload() {
   useEffect(() => {
     const id = setTimeout(() => {
       setStarted(true);
+      // On note le téléchargement ; un échec réseau ne doit pas bloquer le fichier.
+      fetch('/api/downloads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platform: 'android', version: APP.version }),
+      }).catch(() => {});
       window.location.href = APK_FILE;
     }, DELAY);
     return () => clearTimeout(id);

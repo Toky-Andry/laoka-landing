@@ -1,0 +1,1061 @@
+// Scène « la découpe » : un planchot en bois, une côtelette de bœuf avec son os,
+// tranchée par un couteau de chef, puis un citron coupé en deux.
+// Tout est modélisé et texturé à la volée : aucune image n’est chargée.
+
+type Three = typeof import('three');
+type Mesh = import('three').Mesh;
+type Texture = import('three').Texture;
+type Group = import('three').Group;
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth = (v: number) => v * v * (3 - 2 * v);
+const seg = (t: number, a: number, b: number) => clamp01((t - a) / (b - a));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const easeInOut = (v: number) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2);
+
+function canvas(size: number) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  return c;
+}
+
+function colorTexture(THREE: Three, c: HTMLCanvasElement, repeat = 1): Texture {
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.anisotropy = 8;
+  return tex;
+}
+
+// Bump et rugosité : textures linéaires (ni sRGB ni répétition colorée).
+function dataTexture(THREE: Three, c: HTMLCanvasElement, repeat = 1): Texture {
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/* ------------------------------------------------------------------ bois */
+
+function woodTextures(THREE: Three) {
+  const map = canvas(1024);
+  const bump = canvas(512);
+  const rough = canvas(512);
+  const m = map.getContext('2d')!;
+  const b = bump.getContext('2d')!;
+  const r = rough.getContext('2d')!;
+
+  const base = m.createLinearGradient(0, 0, 1024, 1024);
+  base.addColorStop(0, '#c99660');
+  base.addColorStop(0.42, '#b8814c');
+  base.addColorStop(1, '#9d6537');
+  m.fillStyle = base;
+  m.fillRect(0, 0, 1024, 1024);
+
+  b.fillStyle = '#8a8a8a';
+  b.fillRect(0, 0, 512, 512);
+  r.fillStyle = '#b4b4b4';
+  r.fillRect(0, 0, 512, 512);
+
+  // Veines : lignes ondulées, plus ou moins marquées.
+  for (let i = 0; i < 150; i++) {
+    const y0 = Math.random() * 1024;
+    const amp = 2 + Math.random() * 8;
+    const freq = 0.003 + Math.random() * 0.009;
+    const phase = Math.random() * Math.PI * 2;
+    const w = 0.7 + Math.random() * 2.6;
+    const alpha = 0.05 + Math.random() * 0.14;
+
+    m.beginPath();
+    b.beginPath();
+    m.moveTo(-20, y0);
+    b.moveTo(-20, y0 / 2);
+    for (let x = 0; x <= 1060; x += 16) {
+      const y = y0 + Math.sin(x * freq + phase) * amp;
+      m.lineTo(x, y);
+      b.lineTo(x / 2, y / 2);
+    }
+    m.strokeStyle = `rgba(${70 + Math.random() * 26 | 0},${42 + Math.random() * 18 | 0},${20 + Math.random() * 14 | 0},${alpha})`;
+    m.lineWidth = w;
+    m.stroke();
+    b.strokeStyle = `rgba(40,40,40,${0.25 + alpha})`;
+    b.lineWidth = w * 0.5;
+    b.stroke();
+  }
+
+  // Petits accidents du bois (nœuds, éraflures).
+  for (let i = 0; i < 46; i++) {
+    const x = Math.random() * 1024;
+    const y = Math.random() * 1024;
+    const rx = 6 + Math.random() * 34;
+    const ry = 0.8 + Math.random() * 1.6;
+    const a = Math.random() * Math.PI;
+    m.globalAlpha = 0.1 + Math.random() * 0.12;
+    m.fillStyle = i % 2 ? '#6b4123' : '#e7c197';
+    m.beginPath();
+    m.ellipse(x, y, rx, ry, a, 0, Math.PI * 2);
+    m.fill();
+  }
+  m.globalAlpha = 1;
+
+  // Rugosité : le bois est plus lisse là où il est huilé.
+  for (let i = 0; i < 40; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const rad = 30 + Math.random() * 110;
+    const g = r.createRadialGradient(x, y, 0, x, y, rad);
+    const v = 150 + Math.random() * 70 | 0;
+    g.addColorStop(0, `rgba(${v},${v},${v},0.32)`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    r.fillStyle = g;
+    r.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+
+  return {
+    map: colorTexture(THREE, map),
+    bump: dataTexture(THREE, bump),
+    rough: dataTexture(THREE, rough),
+  };
+}
+
+/* ------------------------------------------------------------------ viande */
+
+function meatTextures(THREE: Three) {
+  const map = canvas(768);
+  const bump = canvas(512);
+  const rough = canvas(512);
+  const m = map.getContext('2d')!;
+  const b = bump.getContext('2d')!;
+  const r = rough.getContext('2d')!;
+
+  m.fillStyle = '#7a1820';
+  m.fillRect(0, 0, 768, 768);
+
+  // Zones plus claires, plus « viande ».
+  for (let i = 0; i < 34; i++) {
+    const x = Math.random() * 768;
+    const y = Math.random() * 768;
+    const rad = 40 + Math.random() * 150;
+    const g = m.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, `rgba(178,58,58,${0.12 + Math.random() * 0.22})`);
+    g.addColorStop(1, 'rgba(120,24,32,0)');
+    m.fillStyle = g;
+    m.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, 512, 512);
+  r.fillStyle = '#9c9c9c';
+  r.fillRect(0, 0, 512, 512);
+
+  // Fibres musculaires : fines stries dans le sens de la longueur.
+  for (let i = 0; i < 340; i++) {
+    const y0 = Math.random() * 768;
+    const amp = 1 + Math.random() * 4;
+    const phase = Math.random() * Math.PI * 2;
+    const alpha = 0.04 + Math.random() * 0.1;
+
+    m.beginPath();
+    m.moveTo(-10, y0);
+    for (let x = 0; x <= 780; x += 12) {
+      m.lineTo(x, y0 + Math.sin(x * 0.02 + phase) * amp + (Math.random() - 0.5) * 1.6);
+    }
+    m.strokeStyle = `rgba(${58 + Math.random() * 30 | 0},${10 + Math.random() * 14 | 0},${14 + Math.random() * 16 | 0},${alpha})`;
+    m.lineWidth = 0.6 + Math.random() * 1.7;
+    m.stroke();
+
+    b.beginPath();
+    b.moveTo(-10, y0 / 1.5);
+    for (let x = 0; x <= 520; x += 10) {
+      b.lineTo(x, y0 / 1.5 + Math.sin(x * 0.03 + phase) * amp);
+    }
+    b.strokeStyle = `rgba(${Math.random() > 0.5 ? 110 : 56},${Math.random() > 0.5 ? 110 : 56},${Math.random() > 0.5 ? 110 : 56},0.22)`;
+    b.lineWidth = 1;
+    b.stroke();
+  }
+
+  // Persillé : filaments de gras clairs.
+  for (let i = 0; i < 30; i++) {
+    m.beginPath();
+    let y = Math.random() * 768;
+    m.moveTo(-10, y);
+    const step = 10 + Math.random() * 8;
+    const amp = 3 + Math.random() * 7;
+    const freq = 0.012 + Math.random() * 0.02;
+    for (let x = 0; x <= 780; x += step) {
+      y += Math.sin(x * freq + i * 1.7) * amp + (Math.random() - 0.5) * 2;
+      m.lineTo(x, y);
+    }
+    m.strokeStyle = `rgba(243,214,201,${0.16 + Math.random() * 0.3})`;
+    m.lineWidth = 1 + Math.random() * 4.2;
+    m.lineJoin = 'round';
+    m.stroke();
+  }
+
+  // Petits îlots de gras.
+  for (let i = 0; i < 90; i++) {
+    m.fillStyle = `rgba(246,225,212,${0.1 + Math.random() * 0.28})`;
+    m.beginPath();
+    m.ellipse(Math.random() * 768, Math.random() * 768, 1 + Math.random() * 7, 1 + Math.random() * 4, Math.random() * Math.PI, 0, Math.PI * 2);
+    m.fill();
+  }
+
+  // Bords plus sombres (viande maturée).
+  const edge = m.createRadialGradient(384, 384, 230, 384, 384, 470);
+  edge.addColorStop(0, 'rgba(40,8,12,0)');
+  edge.addColorStop(1, 'rgba(40,8,12,0.6)');
+  m.fillStyle = edge;
+  m.fillRect(0, 0, 768, 768);
+
+  // Rugosité : la surface est luisante par endroits.
+  for (let i = 0; i < 60; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const rad = 16 + Math.random() * 70;
+    const g = r.createRadialGradient(x, y, 0, x, y, rad);
+    const v = 110 + Math.random() * 90 | 0;
+    g.addColorStop(0, `rgba(${v},${v},${v},0.55)`);
+    g.addColorStop(1, 'rgba(140,140,140,0)');
+    r.fillStyle = g;
+    r.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+
+  // Pores.
+  b.globalAlpha = 0.5;
+  for (let i = 0; i < 700; i++) {
+    b.fillStyle = Math.random() > 0.5 ? '#6b6b6b' : '#9a9a9a';
+    b.beginPath();
+    b.arc(Math.random() * 512, Math.random() * 512, 0.6 + Math.random() * 1.6, 0, Math.PI * 2);
+    b.fill();
+  }
+  b.globalAlpha = 1;
+
+  return {
+    map: colorTexture(THREE, map),
+    bump: dataTexture(THREE, bump),
+    rough: dataTexture(THREE, rough),
+  };
+}
+
+/* ------------------------------------------------------------------ citron */
+
+function lemonPeelTextures(THREE: Three) {
+  const map = canvas(768);
+  const bump = canvas(512);
+  const m = map.getContext('2d')!;
+  const b = bump.getContext('2d')!;
+
+  m.fillStyle = '#edc01a';
+  m.fillRect(0, 0, 768, 768);
+  b.fillStyle = '#8c8c8c';
+  b.fillRect(0, 0, 512, 512);
+
+  // Zeste : millions de petits pores.
+  for (let i = 0; i < 5200; i++) {
+    const x = Math.random() * 768;
+    const y = Math.random() * 768;
+    const rad = 0.9 + Math.random() * 2.6;
+    m.fillStyle = Math.random() > 0.5
+      ? `rgba(190,140,4,${0.1 + Math.random() * 0.28})`
+      : `rgba(255,231,124,${0.08 + Math.random() * 0.3})`;
+    m.beginPath();
+    m.arc(x, y, rad, 0, Math.PI * 2);
+    m.fill();
+
+    b.fillStyle = Math.random() > 0.4 ? 'rgba(60,60,60,0.55)' : 'rgba(180,180,180,0.5)';
+    b.beginPath();
+    b.arc(x / 1.5, y / 1.5, rad / 1.5, 0, Math.PI * 2);
+    b.fill();
+  }
+
+  return { map: colorTexture(THREE, map), bump: dataTexture(THREE, bump) };
+}
+
+function lemonFaceTexture(THREE: Three): Texture {
+  const S = 768;
+  const c = canvas(S);
+  const g = c.getContext('2d')!;
+  const cx = S / 2;
+  const cy = S / 2;
+  const R = S / 2 - 8;
+
+  // Écorce vue de dessus.
+  g.beginPath();
+  g.arc(cx, cy, R, 0, Math.PI * 2);
+  g.fillStyle = '#eec21b';
+  g.fill();
+  g.beginPath();
+  g.arc(cx, cy, R * 0.965, 0, Math.PI * 2);
+  g.strokeStyle = 'rgba(176,126,4,0.55)';
+  g.lineWidth = 6;
+  g.stroke();
+
+  // Mésoderme (la partie blanche).
+  g.beginPath();
+  g.arc(cx, cy, R * 0.925, 0, Math.PI * 2);
+  g.fillStyle = '#fdf5d8';
+  g.fill();
+
+  const wedges = 10;
+  for (let i = 0; i < wedges; i++) {
+    const a0 = (i / wedges) * Math.PI * 2 + 0.045;
+    const a1 = ((i + 1) / wedges) * Math.PI * 2 - 0.045;
+
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.arc(cx, cy, R * 0.86, a0, a1);
+    g.closePath();
+
+    const wedgeGrad = g.createRadialGradient(cx, cy, 10, cx, cy, R * 0.86);
+    wedgeGrad.addColorStop(0, i % 2 ? '#fae9a0' : '#fdf0b6');
+    wedgeGrad.addColorStop(1, i % 2 ? '#f2d25c' : '#f7df7c');
+    g.fillStyle = wedgeGrad;
+    g.fill();
+
+    // Pulpe : petites vésicules de jus.
+    g.save();
+    g.clip();
+    for (let k = 0; k < 90; k++) {
+      const ang = a0 + Math.random() * (a1 - a0);
+      const rad = Math.random() * R * 0.84;
+      g.fillStyle = `rgba(255,255,240,${0.12 + Math.random() * 0.3})`;
+      g.beginPath();
+      g.ellipse(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, 2 + Math.random() * 6, 1 + Math.random() * 3, ang, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.arc(cx, cy, R * 0.86, a0, a1);
+    g.closePath();
+    g.strokeStyle = 'rgba(255,250,225,0.9)';
+    g.lineWidth = 4;
+    g.stroke();
+  }
+
+  // Cœur blanc.
+  g.beginPath();
+  g.arc(cx, cy, R * 0.075, 0, Math.PI * 2);
+  g.fillStyle = '#fdf5d8';
+  g.fill();
+  g.strokeStyle = 'rgba(240,222,160,0.9)';
+  g.lineWidth = 3;
+  g.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/* ------------------------------------------------------- petits reliefs */
+
+function fineBump(THREE: Three): Texture {
+  const c = canvas(256);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = Math.random() > 0.5 ? 'rgba(60,60,60,0.22)' : 'rgba(190,190,190,0.22)';
+    g.beginPath();
+    g.arc(Math.random() * 256, Math.random() * 256, 0.4 + Math.random() * 1.4, 0, Math.PI * 2);
+    g.fill();
+  }
+  return dataTexture(THREE, c);
+}
+
+// Ombre douce « de contact » posée sous les aliments.
+function blobTexture(THREE: Three): Texture {
+  const c = canvas(256);
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(128, 128, 6, 128, 128, 124);
+  grd.addColorStop(0, 'rgba(0,0,0,0.9)');
+  grd.addColorStop(0.4, 'rgba(0,0,0,0.42)');
+  grd.addColorStop(0.75, 'rgba(0,0,0,0.12)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 256, 256);
+  return dataTexture(THREE, c);
+}
+
+/* ------------------------------------------------------------------ couteau */
+
+function buildKnife(THREE: Three): Group {
+  const knife = new THREE.Group();
+
+  const steel = new THREE.MeshPhysicalMaterial({
+    color: 0xe9edf0,
+    metalness: 1,
+    roughness: 0.14,
+    envMapIntensity: 1.5,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.2,
+  });
+  const steelDark = new THREE.MeshStandardMaterial({ color: 0x8d959d, metalness: 1, roughness: 0.38, envMapIntensity: 1.1 });
+  const handleMat = new THREE.MeshPhysicalMaterial({
+    color: 0x2b1a14,
+    metalness: 0.04,
+    roughness: 0.46,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.35,
+    envMapIntensity: 0.7,
+  });
+
+  // Lame de chef : dos droit, pointe courbée vers le bas, tranchant arrondi.
+  const shape = new THREE.Shape();
+  shape.moveTo(-1.36, 0.3);
+  shape.lineTo(0.5, 0.3);
+  shape.quadraticCurveTo(1.14, 0.26, 1.34, -0.04);
+  shape.quadraticCurveTo(0.94, -0.31, 0.18, -0.335);
+  shape.quadraticCurveTo(-0.6, -0.36, -0.88, -0.33);
+  shape.lineTo(-1.36, -0.29);
+  shape.closePath();
+
+  const bladeGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.04,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.014,
+    bevelSegments: 2,
+    curveSegments: 20,
+  });
+  bladeGeo.translate(0, 0, -0.02);
+  const blade = new THREE.Mesh(bladeGeo, steel);
+  blade.castShadow = true;
+  knife.add(blade);
+
+  // Bolster et manche.
+  const bolster = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.48, 0.11), steelDark);
+  bolster.position.set(-1.4, 0.01, 0);
+  bolster.castShadow = true;
+  knife.add(bolster);
+
+  const handle = new THREE.Mesh(new THREE.CapsuleGeometry(0.108, 0.92, 10, 24), handleMat);
+  handle.rotation.z = Math.PI / 2;
+  handle.position.set(-1.94, 0.01, 0);
+  handle.castShadow = true;
+  knife.add(handle);
+
+  const rivetGeo = new THREE.CylinderGeometry(0.031, 0.031, 0.235, 14);
+  for (let i = 0; i < 3; i++) {
+    const rivet = new THREE.Mesh(rivetGeo, steelDark);
+    rivet.rotation.x = Math.PI / 2;
+    rivet.position.set(-1.62 - i * 0.32, 0.01, 0);
+    knife.add(rivet);
+  }
+
+  return knife;
+}
+
+export type CutSceneHandle = { dispose: () => void };
+
+export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> {
+  const [THREE, { RoundedBoxGeometry }, { RectAreaLightUniformsLib }] = await Promise.all([
+    import('three'),
+    import('three/examples/jsm/geometries/RoundedBoxGeometry.js'),
+    import('three/examples/jsm/lights/RectAreaLightUniformsLib.js'),
+  ]);
+
+  RectAreaLightUniformsLib.init();
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  Object.assign(renderer.domElement.style, { width: '100%', height: '100%', display: 'block' });
+  host.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 60);
+  // Vue de trois-quarts : on voit le plat de la lame, les faces coupées de la
+  // côtelette et la coupe du citron.
+  const camTarget = new THREE.Vector3(-0.05, 0.34, 0);
+  const camDir = new THREE.Vector3(4.4, 3.2, 6.6).normalize();
+  let baseDist = 9;
+
+  // Environnement de studio, généré (pas de HDRI externe) : reflets de l’acier,
+  // lumière douce sur la viande.
+  const envCanvas = document.createElement('canvas');
+  envCanvas.width = 512;
+  envCanvas.height = 256;
+  const eg = envCanvas.getContext('2d')!;
+  const envGrad = eg.createLinearGradient(0, 0, 0, 256);
+  envGrad.addColorStop(0, '#fffaf0');
+  envGrad.addColorStop(0.35, '#ffe9cc');
+  envGrad.addColorStop(0.62, '#b08a66');
+  envGrad.addColorStop(1, '#2c1e15');
+  eg.fillStyle = envGrad;
+  eg.fillRect(0, 0, 512, 256);
+  eg.filter = 'blur(18px)';
+  eg.fillStyle = 'rgba(255,255,255,0.95)';
+  eg.fillRect(40, 12, 120, 54);
+  eg.fillStyle = 'rgba(255,231,190,0.9)';
+  eg.fillRect(330, 30, 130, 40);
+  eg.filter = 'none';
+
+  const envTex = new THREE.CanvasTexture(envCanvas);
+  envTex.mapping = THREE.EquirectangularReflectionMapping;
+  envTex.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromEquirectangular(envTex);
+  scene.environment = envRT.texture;
+
+  scene.add(new THREE.HemisphereLight(0xfff3e2, 0x402c1e, 0.42));
+
+  const key = new THREE.DirectionalLight(0xfff0d6, 2.15);
+  key.position.set(3.6, 6.4, 4.2);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 22;
+  key.shadow.camera.left = -4.6;
+  key.shadow.camera.right = 4.6;
+  key.shadow.camera.top = 4.6;
+  key.shadow.camera.bottom = -4.6;
+  key.shadow.bias = -0.0005;
+  key.shadow.normalBias = 0.012;
+  scene.add(key);
+
+  const rim = new THREE.DirectionalLight(0xffb077, 1.05);
+  rim.position.set(-4.6, 2.8, -3.6);
+  scene.add(rim);
+
+  const fill = new THREE.DirectionalLight(0xdfe9ff, 0.5);
+  fill.position.set(-2.4, 3.4, 4.6);
+  scene.add(fill);
+
+  // Grandes sources douces : beaux reflets sur l’acier et la viande.
+  const softKey = new THREE.RectAreaLight(0xfff1dc, 2.6, 5, 3.6);
+  softKey.position.set(2.2, 3.9, 3.1);
+  softKey.lookAt(0, 0.4, 0);
+  scene.add(softKey);
+
+  const softRim = new THREE.RectAreaLight(0xffc79a, 1.5, 3.8, 3);
+  softRim.position.set(-3.2, 2.4, -2.2);
+  softRim.lookAt(0, 0.4, 0);
+  scene.add(softRim);
+
+  /* ------------------------------------------------------------- matières */
+
+  const wood = woodTextures(THREE);
+  wood.map.repeat.set(1.25, 1);
+  wood.bump.repeat.set(1.25, 1);
+  wood.rough.repeat.set(1.25, 1);
+
+  const boardMat = new THREE.MeshPhysicalMaterial({
+    map: wood.map,
+    bumpMap: wood.bump,
+    bumpScale: 0.035,
+    roughnessMap: wood.rough,
+    roughness: 0.9,
+    metalness: 0,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.62,
+    envMapIntensity: 0.45,
+  });
+
+  const meat = meatTextures(THREE);
+  const meatMat = new THREE.MeshPhysicalMaterial({
+    map: meat.map,
+    bumpMap: meat.bump,
+    bumpScale: 0.015,
+    roughnessMap: meat.rough,
+    roughness: 0.82,
+    metalness: 0,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.5,
+    envMapIntensity: 0.55,
+    sheen: 0.35,
+    sheenRoughness: 0.7,
+    sheenColor: new THREE.Color(0xff9a8a),
+  });
+
+  const relief = fineBump(THREE);
+
+  const fatMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf4e6d2,
+    bumpMap: relief,
+    bumpScale: 0.01,
+    roughness: 0.46,
+    metalness: 0,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.38,
+    envMapIntensity: 0.5,
+  });
+
+  const boneMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf0e5d0,
+    bumpMap: relief,
+    bumpScale: 0.012,
+    roughness: 0.42,
+    metalness: 0,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.3,
+    envMapIntensity: 0.55,
+  });
+
+  const shadowTex = blobTexture(THREE);
+  const contactMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.55,
+    color: 0x2a1409,
+  });
+
+  /* ---------------------------------------------------------------- planchot */
+
+  const board = new THREE.Mesh(
+    new RoundedBoxGeometry(6, 0.28, 3.6, 6, 0.1),
+    boardMat,
+  );
+  board.position.y = -0.14;
+  board.castShadow = true;
+  board.receiveShadow = true;
+  scene.add(board);
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 24),
+    new THREE.ShadowMaterial({ color: 0x1b0f06, opacity: 0.26 }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.3;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  /* --------------------------------------------------------------- côtelette */
+
+  const SLICE_W = 0.72;
+  const SLICE_H = 0.58;
+  const SLICE_D = 1.82;
+
+  const steak = new THREE.Group();
+  steak.position.set(-0.5, 0, 0.02);
+  steak.rotation.y = -0.04;
+  scene.add(steak);
+
+  const sliceGeo = new RoundedBoxGeometry(SLICE_W - 0.006, SLICE_H, SLICE_D, 6, 0.095);
+  const fatGeo = new RoundedBoxGeometry(SLICE_W - 0.02, 0.34, 0.16, 4, 0.055);
+  const slices: Group[] = [];
+
+  for (let i = 0; i < 4; i++) {
+    const slice = new THREE.Group();
+    slice.position.set((i - 1.5) * SLICE_W, 0, 0);
+    slice.rotation.y = (i - 1.5) * 0.01;
+
+    const flesh = new THREE.Mesh(sliceGeo, meatMat);
+    flesh.position.y = SLICE_H / 2 + 0.004;
+    flesh.castShadow = true;
+    flesh.receiveShadow = true;
+    slice.add(flesh);
+
+    // Bande de gras le long du bord de la côtelette.
+    const fat = new THREE.Mesh(fatGeo, fatMat);
+    fat.position.set(0, 0.4, SLICE_D / 2 - 0.03);
+    fat.castShadow = true;
+    fat.receiveShadow = true;
+    slice.add(fat);
+
+    steak.add(slice);
+    slices.push(slice);
+  }
+
+  // Os de côtelette, nettoyé, qui dépasse du bout.
+  const bone = new THREE.Group();
+  const boneShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.112, 0.74, 28), boneMat);
+  boneShaft.rotation.z = Math.PI / 2;
+  boneShaft.position.set(-0.74, 0, 0);
+  boneShaft.castShadow = true;
+  bone.add(boneShaft);
+
+  const boneKnob = new THREE.Mesh(new THREE.SphereGeometry(0.128, 26, 20), boneMat);
+  boneKnob.scale.set(1, 0.94, 0.94);
+  boneKnob.position.set(-1.1, 0, 0);
+  boneKnob.castShadow = true;
+  bone.add(boneKnob);
+
+  // Anneau de gras à l’entrée de l’os.
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.126, 0.042, 14, 28), fatMat);
+  collar.rotation.y = Math.PI / 2;
+  collar.position.set(-0.37, 0, 0);
+  collar.castShadow = true;
+  bone.add(collar);
+
+  bone.position.set(0, 0.29, 0.48);
+  slices[0].add(bone);
+
+  // Ombre de contact sous la pièce.
+  const steakShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 2.1), contactMat);
+  steakShadow.rotation.x = -Math.PI / 2;
+  steakShadow.position.set(0, 0.006, 0.03);
+  steakShadow.renderOrder = 1;
+  steak.add(steakShadow);
+
+  /* ------------------------------------------------------------------ citron */
+
+  const LEMON_X = 2.15;
+  const R = 0.4;
+  const lemon = new THREE.Group();
+  lemon.position.set(LEMON_X, 0, 0.08);
+  scene.add(lemon);
+
+  const peel = lemonPeelTextures(THREE);
+  const peelMat = new THREE.MeshPhysicalMaterial({
+    map: peel.map,
+    bumpMap: peel.bump,
+    bumpScale: 0.02,
+    roughness: 0.52,
+    metalness: 0,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 0.6,
+  });
+
+  const faceMat = new THREE.MeshPhysicalMaterial({
+    map: lemonFaceTexture(THREE),
+    roughness: 0.28,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 0.9,
+  });
+
+  const halves: Group[] = [];
+
+  for (const side of [-1, 1] as const) {
+    const half = new THREE.Group();
+    half.position.y = R * 1.08;
+
+    const shellGeo = new THREE.SphereGeometry(R, 52, 36, 0, Math.PI);
+    shellGeo.rotateY(side === 1 ? Math.PI / 2 : -Math.PI / 2);
+    const shell = new THREE.Mesh(shellGeo, peelMat);
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    half.add(shell);
+
+    const faceGeo = new THREE.CircleGeometry(R * 0.985, 56);
+    faceGeo.rotateY(side === 1 ? -Math.PI / 2 : Math.PI / 2);
+    half.add(new THREE.Mesh(faceGeo, faceMat));
+
+    half.scale.set(1, 1.09, 1.03);
+    lemon.add(half);
+    halves.push(half);
+  }
+
+  // Deux pépins sur la face coupée de la moitié avant.
+  const seedMat = new THREE.MeshPhysicalMaterial({ color: 0xf5eccb, roughness: 0.3, clearcoat: 0.6 });
+  for (let i = 0; i < 2; i++) {
+    const seed = new THREE.Mesh(new THREE.SphereGeometry(0.028, 14, 10), seedMat);
+    seed.scale.set(1, 0.5, 1.5);
+    seed.position.set(-0.012, 0.16 - i * 0.12, -0.15 + i * 0.1);
+    seed.rotation.y = 0.5;
+    halves[1].add(seed);
+  }
+
+  const lemonShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.05), contactMat);
+  lemonShadow.rotation.x = -Math.PI / 2;
+  lemonShadow.position.set(LEMON_X, 0.006, 0.08);
+  lemonShadow.renderOrder = 1;
+  scene.add(lemonShadow);
+
+  /* ------------------------------------------------------- poivre et sel */
+
+  const pepperGeo = new THREE.IcosahedronGeometry(0.048, 2);
+  const pepperMat = new THREE.MeshPhysicalMaterial({
+    color: 0x3a2317,
+    roughness: 0.36,
+    metalness: 0.02,
+    bumpMap: relief,
+    bumpScale: 0.01,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.35,
+  });
+  const pepperSpots: [number, number, number][] = [
+    [-2.4, 0.92, 1], [-1.95, 1.24, 0.85], [-2.55, 0.42, 0.9],
+    [1.15, -1.15, 0.9], [1.55, -0.95, 1.05], [2.6, -0.7, 0.9],
+    [0.62, -1.32, 0.8], [-2.72, -0.35, 0.85],
+  ];
+  for (const [x, z, s] of pepperSpots) {
+    const p = new THREE.Mesh(pepperGeo, pepperMat);
+    p.position.set(x, 0.046, z);
+    p.scale.setScalar(s);
+    p.rotation.set(Math.random(), Math.random(), Math.random());
+    p.castShadow = true;
+    scene.add(p);
+  }
+
+  const saltMat = new THREE.MeshPhysicalMaterial({ color: 0xfffdf6, roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const saltGeo = new THREE.BoxGeometry(0.026, 0.012, 0.026);
+  for (let i = 0; i < 14; i++) {
+    const flake = new THREE.Mesh(saltGeo, saltMat);
+    flake.position.set(-2.6 + Math.random() * 5.3, 0.008, -1.4 + Math.random() * 2.9);
+    flake.rotation.set(Math.random() * 0.4, Math.random() * Math.PI, Math.random() * 0.4);
+    scene.add(flake);
+  }
+
+  /* --------------------------------------------------------------- couteau */
+
+  const knifePivot = new THREE.Group();
+  knifePivot.rotation.y = -Math.PI / 2;
+  const knifeTilt = new THREE.Group();
+  knifeTilt.add(buildKnife(THREE));
+  knifePivot.add(knifeTilt);
+  scene.add(knifePivot);
+
+  /* ------------------------------------------------------------- chronologie */
+
+  const CUT_LEN = 0.95;
+  const LIFT_LEN = 0.26;
+  const MOVE_LEN = 0.5;
+  const FIRST = 0.55;
+  const cuts = [-1.22, -0.5, 0.22];
+  const startAt = (i: number) => FIRST + i * (CUT_LEN + LIFT_LEN + MOVE_LEN);
+  const cutEnd = cuts.map((_, i) => startAt(i) + CUT_LEN);
+  const liftEnd = cutEnd.map((v) => v + LIFT_LEN);
+  const lemonMoveEnd = liftEnd[2] + 0.55;
+  const lemonCutEnd = lemonMoveEnd + 0.95;
+  const returnEnd = lemonCutEnd + 0.75;
+  const revealEnd = 8.5;
+  const holdEnd = 9.4;
+  const LOOP = 11;
+
+  const HOVER = 1.52;
+  const CUT_Y = 0.34;
+
+  const pointer = { x: 0, y: 0 };
+  const target = { x: 0, y: 0 };
+
+  const update = (t: number) => {
+    // ---- Couteau
+    let kx = 0.18;
+    let ky = 2;
+    let saw = 0;
+    let tilt = -0.05;
+
+    const cutPhase = (s: number, e: number, x: number) => {
+      const p = seg(t, s, e);
+      kx = x;
+      ky = lerp(HOVER, CUT_Y, easeInOut(p));
+      saw = Math.sin(p * Math.PI * 9) * 0.055 * (1 - p * 0.55);
+      tilt = -0.05 - 0.015 * Math.sin(p * Math.PI);
+    };
+    const movePhase = (s: number, e: number, a: number, b: number) => {
+      const p = easeInOut(seg(t, s, e));
+      kx = lerp(a, b, p);
+      ky = HOVER;
+    };
+
+    if (t < FIRST) {
+      const p = easeInOut(seg(t, 0, FIRST));
+      kx = lerp(0.18, cuts[0], p);
+      ky = lerp(2, HOVER, p);
+    } else if (t < cutEnd[0]) {
+      cutPhase(startAt(0), cutEnd[0], cuts[0]);
+    } else if (t < liftEnd[0]) {
+      kx = cuts[0];
+      ky = lerp(CUT_Y, HOVER, easeInOut(seg(t, cutEnd[0], liftEnd[0])));
+    } else if (t < startAt(1)) {
+      movePhase(liftEnd[0], startAt(1), cuts[0], cuts[1]);
+    } else if (t < cutEnd[1]) {
+      cutPhase(startAt(1), cutEnd[1], cuts[1]);
+    } else if (t < liftEnd[1]) {
+      kx = cuts[1];
+      ky = lerp(CUT_Y, HOVER, easeInOut(seg(t, cutEnd[1], liftEnd[1])));
+    } else if (t < startAt(2)) {
+      movePhase(liftEnd[1], startAt(2), cuts[1], cuts[2]);
+    } else if (t < cutEnd[2]) {
+      cutPhase(startAt(2), cutEnd[2], cuts[2]);
+    } else if (t < liftEnd[2]) {
+      kx = cuts[2];
+      ky = lerp(CUT_Y, HOVER, easeInOut(seg(t, cutEnd[2], liftEnd[2])));
+    } else if (t < lemonMoveEnd) {
+      movePhase(liftEnd[2], lemonMoveEnd, cuts[2], LEMON_X);
+    } else if (t < lemonCutEnd) {
+      const p = seg(t, lemonMoveEnd, lemonCutEnd);
+      kx = LEMON_X;
+      ky = lerp(HOVER, CUT_Y + 0.01, smooth(Math.min(1, p * 1.3)));
+      saw = Math.sin(p * Math.PI * 4) * 0.018;
+      tilt = -0.05;
+    } else if (t < returnEnd) {
+      const p = easeInOut(seg(t, lemonCutEnd, returnEnd));
+      kx = lerp(LEMON_X, 0.18, p);
+      ky = lerp(CUT_Y, 2, p);
+      tilt = -0.05 - 0.1 * Math.sin(p * Math.PI);
+    } else {
+      const u = seg(t, returnEnd, LOOP);
+      kx = 0.18;
+      ky = 2 + Math.sin(u * Math.PI * 2) * 0.04 * smooth(u);
+    }
+
+    knifePivot.position.set(kx, ky, 0);
+    knifeTilt.position.x = saw;
+    knifeTilt.rotation.z = tilt;
+
+    // ---- Tranches : chaque coupe écarte les deux groupes, puis éventail final.
+    const offsets = [0, 0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+      const p = smooth(seg(t, startAt(i) + CUT_LEN * 0.4, startAt(i) + CUT_LEN * 0.92));
+      for (let j = 0; j < 4; j++) {
+        offsets[j] += (j <= i ? -0.065 : 0.065) * p;
+      }
+    }
+    const spread = smooth(seg(t, lemonCutEnd + 0.15, revealEnd)) * (1 - smooth(seg(t, holdEnd, 10.85)));
+
+    slices.forEach((s, j) => {
+      const base = (j - 1.5) * SLICE_W;
+      const fan = (j - 1.5) * 0.09 * spread;
+      s.position.x = base + offsets[j] + fan;
+      s.position.z = (j - 1.5) * 0.035 * spread;
+      s.rotation.y = (j - 1.5) * 0.01 + (j - 1.5) * 0.045 * spread;
+      s.rotation.z = (j - 1.5) * 0.006 * spread;
+    });
+
+    // ---- Citron
+    const open = smooth(seg(t, lemonCutEnd + 0.05, revealEnd - 0.15)) * (1 - smooth(seg(t, holdEnd, 10.85)));
+    halves[0].position.x = -0.3 * open;
+    halves[1].position.x = 0.3 * open;
+    halves[0].position.z = -0.16 * open;
+    halves[1].position.z = 0.09 * open;
+    halves[0].rotation.y = -0.17 * open;
+    halves[1].rotation.y = 0.17 * open;
+
+    // ---- Caméra : léger balancement + parallaxe à la souris.
+    pointer.x += (target.x - pointer.x) * 0.055;
+    pointer.y += (target.y - pointer.y) * 0.055;
+    const dist = baseDist * (1 - 0.03 * spread);
+    camera.position.copy(camDir).multiplyScalar(dist).add(camTarget);
+    camera.position.x += Math.sin(t * 0.5) * 0.08 + pointer.x * 0.36;
+    camera.position.y += -pointer.y * 0.16;
+    camera.lookAt(camTarget);
+  };
+
+  const fit = () => {
+    const w = Math.max(1, host.clientWidth);
+    const h = Math.max(1, host.clientHeight);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    const halfFov = (camera.fov * Math.PI) / 360;
+    const needW = 7.7;
+    const needH = 5.15;
+    const dH = needH / 2 / Math.tan(halfFov);
+    const dW = needW / 2 / (Math.tan(halfFov) * camera.aspect);
+    baseDist = Math.max(dH, dW);
+    camera.updateProjectionMatrix();
+  };
+
+  fit();
+  camera.position.copy(camDir).multiplyScalar(baseDist).add(camTarget);
+
+  let raf = 0;
+  let running = false;
+  let onScreen = false;
+  let pageOpen = !document.hidden;
+  let elapsed = still ? 8.2 : 0;
+  let lastFrame = 0;
+
+  const render = (time: number) => {
+    update(time);
+    renderer.render(scene, camera);
+  };
+
+  const draw = (now: number) => {
+    if (still) {
+      render(elapsed);
+      return;
+    }
+    const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
+    lastFrame = now;
+    elapsed = (elapsed + dt) % LOOP;
+    render(elapsed);
+    raf = requestAnimationFrame(draw);
+  };
+
+  const start = () => {
+    if (still || running) return;
+    running = true;
+    lastFrame = performance.now();
+    raf = requestAnimationFrame(draw);
+  };
+  const stop = () => {
+    running = false;
+    cancelAnimationFrame(raf);
+  };
+
+  const io = new IntersectionObserver(([entry]) => {
+    onScreen = entry.isIntersecting;
+    if (onScreen && pageOpen) start();
+    else stop();
+  }, { threshold: 0.05 });
+  io.observe(host);
+
+  const onVisibility = () => {
+    pageOpen = !document.hidden;
+    if (pageOpen) start();
+    else stop();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  const onMove = (e: PointerEvent) => {
+    const r = host.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    target.x = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+    target.y = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+  };
+  const onLeave = () => {
+    target.x = 0;
+    target.y = 0;
+  };
+  host.addEventListener('pointermove', onMove);
+  host.addEventListener('pointerleave', onLeave);
+
+  const ro = new ResizeObserver(() => {
+    fit();
+    if (still) render(elapsed);
+  });
+  ro.observe(host);
+
+  // Première image immédiate, avant même l’entrée dans l’écran.
+  render(elapsed);
+  start();
+
+  return {
+    dispose() {
+      stop();
+      io.disconnect();
+      ro.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+      host.removeEventListener('pointermove', onMove);
+      host.removeEventListener('pointerleave', onLeave);
+
+      scene.traverse((o) => {
+        const mesh = o as Mesh;
+        mesh.geometry?.dispose();
+        const mats = mesh.material
+          ? (Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+          : [];
+        for (const mat of mats) {
+          const withMaps = mat as unknown as Record<string, Texture | null>;
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'bumpMap']) {
+            withMaps[k]?.dispose();
+          }
+          mat.dispose();
+        }
+      });
+
+      envRT.dispose();
+      envTex.dispose();
+      pmrem.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+    },
+  };
+}

@@ -1,4 +1,5 @@
 import Cta from '@/components/Cta';
+import CutShowcase from '@/components/CutShowcase';
 import Faq from '@/components/Faq';
 import Features from '@/components/Features';
 import Footer from '@/components/Footer';
@@ -16,6 +17,7 @@ export default function Home() {
       <Navbar />
       <main>
         <Hero />
+        <CutShowcase />
         <Features />
         <Steps />
         <Faq />
