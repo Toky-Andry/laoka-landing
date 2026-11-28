@@ -496,14 +496,25 @@ type MelonMats = {
   skin: import('three').Material;
 };
 
-// Tranche « demi-lune » : chair bombée, liseré blanc, écorce verte.
-function buildMelonSlice(THREE: Three, mats: MelonMats, scale = 1): Group {
+// Tranche « demi-lune » : chair bombée, liseré blanc, écorce verte. Le tracé
+// peut se limiter à un secteur : la tranche est alors une moitié que la lame
+// peut réellement séparer de sa voisine.
+function buildMelonSlice(
+  THREE: Three,
+  mats: MelonMats,
+  scale = 1,
+  a0 = 0,
+  a1 = Math.PI,
+): Group {
   const group = new THREE.Group();
+  const at = (r: number, a: number): [number, number] => [Math.cos(a) * r, Math.sin(a) * r];
 
   const fleshShape = new THREE.Shape();
-  fleshShape.moveTo(MELON_FLESH_R, 0);
-  fleshShape.absarc(0, 0, MELON_FLESH_R, 0, Math.PI, false);
-  fleshShape.lineTo(MELON_FLESH_R, 0);
+  const [fsx, fsy] = at(MELON_FLESH_R, a0);
+  fleshShape.moveTo(fsx, fsy);
+  fleshShape.absarc(0, 0, MELON_FLESH_R, a0, a1, false);
+  fleshShape.lineTo(0, 0);
+  fleshShape.closePath();
   const fleshGeo = new THREE.ExtrudeGeometry(fleshShape, {
     depth: MELON_T * 0.84,
     bevelEnabled: true,
@@ -520,11 +531,13 @@ function buildMelonSlice(THREE: Three, mats: MelonMats, scale = 1): Group {
 
   const band = (outer: number, inner: number, mat: import('three').Material) => {
     const shape = new THREE.Shape();
-    shape.moveTo(outer, 0);
-    shape.absarc(0, 0, outer, 0, Math.PI, false);
-    shape.lineTo(-inner, 0);
-    shape.absarc(0, 0, inner, Math.PI, 0, true);
-    shape.lineTo(outer, 0);
+    const [ox, oy] = at(outer, a0);
+    shape.moveTo(ox, oy);
+    shape.absarc(0, 0, outer, a0, a1, false);
+    const [ix, iy] = at(inner, a1);
+    shape.lineTo(ix, iy);
+    shape.absarc(0, 0, inner, a1, a0, true);
+    shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, {
       depth: MELON_T,
       bevelEnabled: true,
@@ -578,20 +591,8 @@ function buildTomatoHalf(
   return group;
 }
 
-function buildTomato(
-  THREE: Three,
-  r: number,
-  skin: import('three').Material,
-  calyx: import('three').Material,
-): Group {
+function buildTomatoCalyx(THREE: Three, r: number, calyx: import('three').Material): Group {
   const group = new THREE.Group();
-
-  const body = new THREE.Mesh(new THREE.SphereGeometry(r, 34, 26), skin);
-  body.scale.set(1, 0.9, 1);
-  body.position.y = r * 0.9;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  group.add(body);
 
   const leafShape = new THREE.Shape();
   leafShape.moveTo(0, 0);
@@ -622,6 +623,67 @@ function buildTomato(
   group.add(stem);
 
   return group;
+}
+
+function buildTomato(
+  THREE: Three,
+  r: number,
+  skin: import('three').Material,
+  calyx: import('three').Material,
+): Group {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(r, 34, 26), skin);
+  body.scale.set(1, 0.9, 1);
+  body.position.y = r * 0.9;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+  group.add(buildTomatoCalyx(THREE, r, calyx));
+
+  return group;
+}
+
+// Tomate entière en deux moitiés verticales : la lame peut la fendre pour de
+// vrai, chair bien plate au niveau de la coupe.
+function buildTomatoSplit(
+  THREE: Three,
+  r: number,
+  skin: import('three').Material,
+  calyx: import('three').Material,
+  flesh: import('three').Material,
+): { group: Group; a: Group; b: Group } {
+  const group = new THREE.Group();
+
+  const makeHalf = (side: 1 | -1) => {
+    const half = new THREE.Group();
+
+    const body = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 26, 22, side === 1 ? Math.PI / 2 : -Math.PI / 2, Math.PI),
+      skin,
+    );
+    body.scale.set(1, 0.9, 1);
+    body.position.y = r * 0.9;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    half.add(body);
+
+    const cap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.992, 34), flesh);
+    cap.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
+    cap.scale.set(1, 0.9, 1);
+    cap.position.y = r * 0.9;
+    cap.receiveShadow = true;
+    half.add(cap);
+
+    return half;
+  };
+
+  const a = makeHalf(-1);
+  const b = makeHalf(1);
+  b.add(buildTomatoCalyx(THREE, r, calyx));
+  group.add(a, b);
+
+  return { group, a, b };
 }
 
 /* ------------------------------------------------------------- ananas */
@@ -1242,12 +1304,18 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     [1.62, 1.08, Math.PI - 0.2, 0.84],
   ];
   const melonSlices: Group[] = [];
+  const melonHalves: { a: Group; b: Group }[] = [];
   for (const [x, z, rot, s] of melonLayout) {
-    const slice = buildMelonSlice(THREE, melonMats, s);
+    // Deux moitiés accolées : la lame peut les séparer pour de vrai.
+    const slice = new THREE.Group();
+    const a = buildMelonSlice(THREE, melonMats, s, Math.PI / 2, Math.PI);
+    const b = buildMelonSlice(THREE, melonMats, s, 0, Math.PI / 2);
+    slice.add(a, b);
     slice.position.set(x, 0.004, z);
     slice.rotation.y = rot;
     scene.add(slice);
     melonSlices.push(slice);
+    melonHalves.push({ a, b });
   }
 
   const tomatoSkinMat = new THREE.MeshPhysicalMaterial({
@@ -1283,15 +1351,33 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     [-1.62, 1.46, 0.13, true, 1.2],
     [-2.3, 1.3, 0.15, false, 0.9],
   ];
+  // Trait de lame laissé sur une face déjà coupée.
+  const scoreMat = new THREE.MeshPhysicalMaterial({ color: 0x74191f, roughness: 0.48, metalness: 0 });
+
+  type TomatoExtra = { split?: { a: Group; b: Group }; score?: Mesh };
   const tomatoes: Group[] = [];
+  const tomatoExtras: TomatoExtra[] = [];
   for (const [x, z, r, isHalf, rot] of tomatoLayout) {
-    const tomato = isHalf
-      ? buildTomatoHalf(THREE, r, tomatoSkinMat, tomatoFleshMat)
-      : buildTomato(THREE, r, tomatoSkinMat, calyxMat);
+    let tomato: Group;
+    let extra: TomatoExtra = {};
+    if (isHalf) {
+      tomato = buildTomatoHalf(THREE, r, tomatoSkinMat, tomatoFleshMat);
+      const score = new THREE.Mesh(new THREE.BoxGeometry(r * 1.9, 0.006, 0.016), scoreMat);
+      score.position.y = r + 0.001;
+      score.visible = false;
+      score.userData.noPick = true;
+      tomato.add(score);
+      extra = { score };
+    } else {
+      const split = buildTomatoSplit(THREE, r, tomatoSkinMat, calyxMat, tomatoFleshMat);
+      tomato = split.group;
+      extra = { split: { a: split.a, b: split.b } };
+    }
     tomato.position.set(x, 0.004, z);
     tomato.rotation.y = rot;
     scene.add(tomato);
     tomatoes.push(tomato);
+    tomatoExtras.push(extra);
   }
 
   /* ------------------------------------------- carafe et ananas qui flottent */
@@ -1431,81 +1517,257 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
 
   const steakGrip = makeGrip(steak)!;
   const lemonGrip = makeGrip(lemon)!;
-  melonSlices.forEach(makeGrip);
-  tomatoes.forEach(makeGrip);
+  const melonGrips = melonSlices.map((s) => makeGrip(s)!);
+  const tomatoGrips = tomatoes.map((t) => makeGrip(t)!);
   makeGrip(carafe);
   floaters.forEach((f) => makeGrip(f.mesh));
   const knifeGrip = makeGrip(knifePivot)!;
 
-  /* ------------------------------------------------------------- chronologie */
+  /* ---------------------------------------------------- découpe adaptative */
 
-  const CUT_LEN = 0.95;
-  const LIFT_LEN = 0.26;
-  const MOVE_LEN = 0.5;
-  const FIRST = 0.55;
-  const cuts = [-1.22, -0.5, 0.22];
-  const startAt = (i: number) => FIRST + i * (CUT_LEN + LIFT_LEN + MOVE_LEN);
-  const cutEnd = cuts.map((_, i) => startAt(i) + CUT_LEN);
-  const liftEnd = cutEnd.map((v) => v + LIFT_LEN);
-  const lemonMoveEnd = liftEnd[2] + 0.55;
-  const lemonCutEnd = lemonMoveEnd + 0.95;
-  const returnEnd = lemonCutEnd + 0.75;
-  const revealEnd = 8.5;
-  const holdEnd = 9.4;
-  const LOOP = 11;
+  // Le couteau ne suit plus un plan fixe : il repère l’ingrédient le plus
+  // proche posé devant lui, se place juste au-dessus, descend, tranche, puis
+  // passe au suivant. Chaque ingrédient a son propre niveau de coupe : on peut
+  // donc déplacer n’importe quoi, le couteau coupe ce qu’on met devant lui.
 
   const HOVER = 1.52;
   const CUT_Y = 0.34;
+  const SPEED = 2.7;
+  const DUR = { hover: 0.2, cut: 0.8, lift: 0.3 };
 
-  /* ------------------------------------------------- rien devant la lame */
-
-  // La lame est un plan vertical : elle couvre la profondeur du planchot en z
-  // et son tranchant se trouve à x = position du manche + décalage local. On
-  // ne tranche donc que si un ingrédient se trouve réellement sous ce plan.
-  const BLADE_HALF_Z = 1.36;
-  const STEAK_REACH_X = 1.45;
-  const STEAK_REACH_Z = 0.95;
-  const LEMON_REACH_X = 0.5;
-  const LEMON_REACH_Z = 0.55;
-
-  const bladeOver = (bladeX: number, cx: number, cz: number, hx: number, hz: number) => {
-    const zMin = knifeGrip.position.z - BLADE_HALF_Z;
-    const zMax = knifeGrip.position.z + BLADE_HALF_Z;
-    return Math.abs(bladeX - cx) <= hx && zMax >= cz - hz && zMin <= cz + hz;
+  type CutTarget = {
+    grip: Group;
+    cx: number; // centre de l’ingrédient, dans le repère du grip
+    cz: number;
+    passX: number[]; // décalage en x de chaque passe
+    passes: number;
+    done: number;
+    level: number; // niveau visé (0 → passes)
+    shown: number; // niveau affiché, lissé
+    apply: (v: number) => void;
   };
 
-  // 0 à 2 : les trois coupes de la côtelette ; 3 : le citron.
-  const armedForCut = (which: number) => {
-    if (which === 3) {
-      return bladeOver(
-        knifeGrip.position.x + LEMON_X,
-        lemonGrip.position.x + lemon.position.x,
-        lemonGrip.position.z + lemon.position.z,
-        LEMON_REACH_X,
-        LEMON_REACH_Z,
-      );
+  const targets: CutTarget[] = [];
+  const addTarget = (t: Omit<CutTarget, 'done' | 'level' | 'shown'>) => {
+    targets.push({ ...t, done: 0, level: 0, shown: 0 });
+  };
+
+  // Côtelette : trois passes, chacune entre deux tranches.
+  addTarget({
+    grip: steakGrip,
+    cx: steak.position.x,
+    cz: steak.position.z,
+    passX: [-0.72, 0, 0.72],
+    passes: 3,
+    apply: (v) => {
+      const offs = [0, 0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        const p = smooth(clamp01(v - i));
+        for (let j = 0; j < 4; j++) offs[j] += (j <= i ? -0.065 : 0.065) * p;
+      }
+      slices.forEach((s, j) => {
+        s.position.x = (j - 1.5) * SLICE_W + offs[j];
+        s.position.z = 0;
+        s.rotation.set(0, (j - 1.5) * 0.01, 0);
+      });
+    },
+  });
+
+  // Citron : une passe, les deux moitiés s’écartent.
+  addTarget({
+    grip: lemonGrip,
+    cx: lemon.position.x,
+    cz: lemon.position.z,
+    passX: [0],
+    passes: 1,
+    apply: (v) => {
+      const open = smooth(clamp01(v));
+      halves[0].position.x = -0.3 * open;
+      halves[1].position.x = 0.3 * open;
+      halves[0].position.z = -0.16 * open;
+      halves[1].position.z = 0.09 * open;
+      halves[0].rotation.y = -0.17 * open;
+      halves[1].rotation.y = 0.17 * open;
+    },
+  });
+
+  // Tranches de pastèque : chacune est faite de deux moitiés.
+  melonHalves.forEach((h, i) => {
+    addTarget({
+      grip: melonGrips[i],
+      cx: melonSlices[i].position.x,
+      cz: melonSlices[i].position.z,
+      passX: [0],
+      passes: 1,
+      apply: (v) => {
+        const p = smooth(clamp01(v));
+        h.a.position.x = -0.05 * p;
+        h.a.rotation.z = 0.025 * p;
+        h.b.position.x = 0.05 * p;
+        h.b.rotation.z = -0.025 * p;
+      },
+    });
+  });
+
+  // Tomates : celle qui est entière se fend en deux, les moitiés déjà coupées
+  // reçoivent un trait de lame net.
+  tomatoes.forEach((tomato, i) => {
+    const extra = tomatoExtras[i];
+    addTarget({
+      grip: tomatoGrips[i],
+      cx: tomato.position.x,
+      cz: tomato.position.z,
+      passX: [0],
+      passes: 1,
+      apply: (v) => {
+        const p = smooth(clamp01(v));
+        if (extra.split) {
+          extra.split.a.position.x = -0.045 * p;
+          extra.split.a.rotation.z = 0.03 * p;
+          extra.split.b.position.x = 0.045 * p;
+          extra.split.b.rotation.z = -0.03 * p;
+        } else if (extra.score) {
+          extra.score.visible = p > 0.015;
+          extra.score.scale.x = Math.max(0.001, p);
+        }
+      },
+    });
+  });
+
+  // Position de la lame pour une passe donnée, dans le repère du couteau.
+  const axisX = (t: CutTarget, pass: number) =>
+    t.grip.position.x + t.cx + t.passX[Math.min(pass, t.passX.length - 1)] - knifeGrip.position.x;
+  const axisZ = (t: CutTarget) => t.grip.position.z + t.cz - knifeGrip.position.z;
+
+  const nextTarget = () => {
+    let best: CutTarget | null = null;
+    let bestD = Infinity;
+    for (const t of targets) {
+      if (t.done >= t.passes) continue;
+      const d = Math.hypot(axisX(t, t.done) - knife.x, (axisZ(t) - knife.z) * 1.4);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
     }
-    return bladeOver(
-      knifeGrip.position.x + cuts[which],
-      steakGrip.position.x + steak.position.x,
-      steakGrip.position.z + steak.position.z,
-      STEAK_REACH_X,
-      STEAK_REACH_Z,
-    );
+    return best;
   };
 
-  const cutStartAt = (which: number) => (which === 3 ? lemonMoveEnd : startAt(which));
-  const cutEndAt = (which: number) => (which === 3 ? lemonCutEnd : cutEnd[which]);
+  let held: Group | null = null;
 
-  // Quelle coupe est en cours à l’instant t ? (-1 : aucune)
-  const cutWindowAt = (t: number) => {
-    for (let i = 0; i < 3; i++) if (t >= cutStartAt(i) && t < cutEndAt(i)) return i;
-    return t >= cutStartAt(3) && t < cutEndAt(3) ? 3 : -1;
+  const knife = {
+    phase: 'idle' as 'idle' | 'travel' | 'hover' | 'cut' | 'lift' | 'reset',
+    t: 0,
+    x: 0.18,
+    z: 0,
+    pass: 0,
+    ax: 0,
+    az: 0,
+    pause: 0,
+    target: null as CutTarget | null,
   };
 
-  // Vrai quand le couteau attend, lame au-dessus du planchot, faute de matière.
-  let waiting = false;
-  let knifeY = 2;
+  let knifeY = HOVER;
+  let knifeZ = 0;
+  let firstPose = true;
+
+  const step = (dt: number) => {
+    const k = knife;
+    k.t += dt;
+    if (k.pause > 0) k.pause = Math.max(0, k.pause - dt);
+
+    // L’ingrédient visé a-t-il été déplacé pendant qu’on le visait ?
+    if (k.target && (Math.abs(axisX(k.target, k.pass) - k.ax) > 0.3 || Math.abs(axisZ(k.target) - k.az) > 0.3)) {
+      // On a retiré l’ingrédient : la lame remonte sans avoir coupé.
+      if (k.phase === 'cut') k.target.level = k.target.done;
+      k.target = null;
+      k.phase = 'lift';
+      k.t = 0;
+    }
+
+    if (held === knifeGrip) {
+      // Le manche est dans la main : la lame ne travaille pas.
+      k.target = null;
+      k.phase = 'idle';
+      k.t = 0;
+      k.pause = 0.5;
+      return;
+    }
+
+    switch (k.phase) {
+      case 'idle': {
+        if (k.pause > 0) break;
+        const next = nextTarget();
+        if (next) {
+          k.target = next;
+          k.pass = Math.min(next.done, next.passes - 1);
+          k.ax = axisX(next, k.pass);
+          k.az = axisZ(next);
+          k.phase = 'travel';
+          k.t = 0;
+        } else if (targets.every((t) => t.done >= t.passes) && k.t > 1.6) {
+          // Tout est tranché : on respire, puis la scène se réarme.
+          for (const t of targets) {
+            t.done = 0;
+            t.level = 0;
+          }
+          k.phase = 'reset';
+          k.t = 0;
+        }
+        break;
+      }
+      case 'reset':
+        if (k.t > 0.8) {
+          k.phase = 'idle';
+          k.t = 0;
+        }
+        break;
+      case 'travel': {
+        const d = Math.hypot(k.ax - k.x, k.az - k.z);
+        const move = SPEED * dt;
+        if (d <= move || d < 0.01) {
+          k.x = k.ax;
+          k.z = k.az;
+          k.phase = 'hover';
+          k.t = 0;
+        } else {
+          k.x += ((k.ax - k.x) / d) * move;
+          k.z += ((k.az - k.z) / d) * move;
+        }
+        break;
+      }
+      case 'hover':
+        if (k.t >= DUR.hover) {
+          k.phase = 'cut';
+          k.t = 0;
+        }
+        break;
+      case 'cut': {
+        const t = k.target;
+        if (!t) {
+          k.phase = 'lift';
+          k.t = 0;
+          break;
+        }
+        const p = clamp01(k.t / DUR.cut);
+        t.level = t.done + smooth(p);
+        if (p >= 1) {
+          t.done = Math.min(t.passes, t.done + 1);
+          t.level = t.done;
+          k.phase = 'lift';
+          k.t = 0;
+        }
+        break;
+      }
+      case 'lift':
+        if (k.t >= DUR.lift) {
+          k.phase = 'idle';
+          k.t = 0;
+          k.target = null;
+        }
+        break;
+    }
+  };
 
   const pointer = { x: 0, y: 0 };
   const target = { x: 0, y: 0 };
@@ -1513,109 +1775,55 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   // flottent ne sautent pas au redémarrage du cycle.
   let flow = 0;
 
-  const update = (t: number) => {
-    // ---- Couteau
-    let kx = 0.18;
-    let ky = 2;
+  const update = (dt: number) => {
+    // ---- Couteau : il se place, descend et scie selon sa phase.
+    const k = knife;
+    const kx = k.x;
+    const kz = k.z;
+    let ky = HOVER;
     let saw = 0;
     let tilt = -0.05;
 
-    const cutPhase = (s: number, e: number, x: number) => {
-      const p = seg(t, s, e);
-      kx = x;
-      ky = lerp(HOVER, CUT_Y, easeInOut(p));
-      saw = Math.sin(p * Math.PI * 9) * 0.055 * (1 - p * 0.55);
-      tilt = -0.05 - 0.015 * Math.sin(p * Math.PI);
-    };
-    const movePhase = (s: number, e: number, a: number, b: number) => {
-      const p = easeInOut(seg(t, s, e));
-      kx = lerp(a, b, p);
-      ky = HOVER;
-    };
-
-    if (t < FIRST) {
-      const p = easeInOut(seg(t, 0, FIRST));
-      kx = lerp(0.18, cuts[0], p);
-      ky = lerp(2, HOVER, p);
-    } else if (t < cutEnd[0]) {
-      cutPhase(startAt(0), cutEnd[0], cuts[0]);
-    } else if (t < liftEnd[0]) {
-      kx = cuts[0];
-      ky = lerp(CUT_Y, HOVER, easeInOut(seg(t, cutEnd[0], liftEnd[0])));
-    } else if (t < startAt(1)) {
-      movePhase(liftEnd[0], startAt(1), cuts[0], cuts[1]);
-    } else if (t < cutEnd[1]) {
-      cutPhase(startAt(1), cutEnd[1], cuts[1]);
-    } else if (t < liftEnd[1]) {
-      kx = cuts[1];
-      ky = lerp(CUT_Y, HOVER, easeInOut(seg(t, cutEnd[1], liftEnd[1])));
-    } else if (t < startAt(2)) {
-      movePhase(liftEnd[1], startAt(2), cuts[1], cuts[2]);
-    } else if (t < cutEnd[2]) {
-      cutPhase(startAt(2), cutEnd[2], cuts[2]);
-    } else if (t < liftEnd[2]) {
-      kx = cuts[2];
-      ky = lerp(CUT_Y, HOVER, easeInOut(seg(t, cutEnd[2], liftEnd[2])));
-    } else if (t < lemonMoveEnd) {
-      movePhase(liftEnd[2], lemonMoveEnd, cuts[2], LEMON_X);
-    } else if (t < lemonCutEnd) {
-      const p = seg(t, lemonMoveEnd, lemonCutEnd);
-      kx = LEMON_X;
-      ky = lerp(HOVER, CUT_Y + 0.01, smooth(Math.min(1, p * 1.3)));
-      saw = Math.sin(p * Math.PI * 4) * 0.018;
-      tilt = -0.05;
-    } else if (t < returnEnd) {
-      const p = easeInOut(seg(t, lemonCutEnd, returnEnd));
-      kx = lerp(LEMON_X, 0.18, p);
-      ky = lerp(CUT_Y, 2, p);
-      tilt = -0.05 - 0.1 * Math.sin(p * Math.PI);
-    } else {
-      const u = seg(t, returnEnd, LOOP);
-      kx = 0.18;
-      ky = 2 + Math.sin(u * Math.PI * 2) * 0.04 * smooth(u);
-    }
-
-    // Rien à trancher : la lame se stabilise en l’air et cesse de scier.
-    if (waiting) {
+    if (k.phase === 'cut') {
+      const p = clamp01(k.t / DUR.cut);
+      ky = lerp(HOVER, CUT_Y, easeInOut(Math.min(1, p * 1.6)));
+      saw = Math.sin(p * Math.PI * 10) * 0.06 * (1 - p * 0.4);
+      tilt = -0.05 - 0.02 * Math.sin(p * Math.PI);
+    } else if (k.phase === 'lift') {
+      ky = lerp(CUT_Y, HOVER, easeInOut(clamp01(k.t / DUR.lift)));
+    } else if (k.phase === 'idle' && !held) {
       ky = HOVER + Math.sin(flow * 1.7) * 0.03;
-      saw = 0;
       tilt = -0.05 - Math.sin(flow * 1.1) * 0.015;
+    } else {
+      ky = HOVER + Math.sin(flow * 2.1) * 0.015;
     }
+    if (held) ky = HOVER + Math.sin(flow * 1.4) * 0.02;
 
-    // Léger lissage : la lame monte et descend sans à-coup quand on retire ou
-    // ramène un ingrédient sous elle.
-    knifeY += (ky - knifeY) * 0.22;
-    knifePivot.position.set(kx, knifeY, 0);
+    // Léger lissage : la lame monte, descend et glisse sans à-coup, même quand
+    // on retire ou ramène un ingrédient sous elle.
+    if (firstPose) {
+      knifeY = ky;
+      knifeZ = kz;
+      firstPose = false;
+    } else {
+      knifeY += (ky - knifeY) * Math.min(1, dt * 14);
+      knifeZ += (kz - knifeZ) * Math.min(1, dt * 12);
+    }
+    knifePivot.position.set(kx, knifeY, knifeZ);
     knifeTilt.position.x = saw;
     knifeTilt.rotation.z = tilt;
 
-    // ---- Tranches : chaque coupe écarte les deux groupes, puis éventail final.
-    const offsets = [0, 0, 0, 0];
-    for (let i = 0; i < 3; i++) {
-      const p = smooth(seg(t, startAt(i) + CUT_LEN * 0.4, startAt(i) + CUT_LEN * 0.92));
-      for (let j = 0; j < 4; j++) {
-        offsets[j] += (j <= i ? -0.065 : 0.065) * p;
-      }
+    // ---- Niveaux de coupe : lissés, puis appliqués à chaque ingrédient.
+    let sum = 0;
+    let total = 0;
+    for (const tr of targets) {
+      tr.shown += (tr.level - tr.shown) * Math.min(1, dt * 9);
+      if (Math.abs(tr.level - tr.shown) < 0.002) tr.shown = tr.level;
+      tr.apply(tr.shown);
+      sum += tr.shown;
+      total += tr.passes;
     }
-    const spread = smooth(seg(t, lemonCutEnd + 0.15, revealEnd)) * (1 - smooth(seg(t, holdEnd, 10.85)));
-
-    slices.forEach((s, j) => {
-      const base = (j - 1.5) * SLICE_W;
-      const fan = (j - 1.5) * 0.09 * spread;
-      s.position.x = base + offsets[j] + fan;
-      s.position.z = (j - 1.5) * 0.035 * spread;
-      s.rotation.y = (j - 1.5) * 0.01 + (j - 1.5) * 0.045 * spread;
-      s.rotation.z = (j - 1.5) * 0.006 * spread;
-    });
-
-    // ---- Citron
-    const open = smooth(seg(t, lemonCutEnd + 0.05, revealEnd - 0.15)) * (1 - smooth(seg(t, holdEnd, 10.85)));
-    halves[0].position.x = -0.3 * open;
-    halves[1].position.x = 0.3 * open;
-    halves[0].position.z = -0.16 * open;
-    halves[1].position.z = 0.09 * open;
-    halves[0].rotation.y = -0.17 * open;
-    halves[1].rotation.y = 0.17 * open;
+    const spread = total ? smooth(clamp01(sum / total)) : 0;
 
     // ---- Carafe de jus et éclats d’ananas : ils flottent.
     carafe.position.y = carafeBaseY + Math.sin(flow * 0.9) * 0.045;
@@ -1641,7 +1849,7 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     pointer.y += (target.y - pointer.y) * 0.055;
     const dist = baseDist * (1 - 0.03 * spread);
     camera.position.copy(camDir).multiplyScalar(dist).add(camTarget);
-    camera.position.x += Math.sin(t * 0.5) * 0.08 + pointer.x * 0.36;
+    camera.position.x += Math.sin(flow * 0.5) * 0.08 + pointer.x * 0.36;
     camera.position.y += -pointer.y * 0.16;
     camera.lookAt(camTarget);
   };
@@ -1667,40 +1875,20 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   let running = false;
   let onScreen = false;
   let pageOpen = !document.hidden;
-  let elapsed = still ? 8.2 : 0;
   let lastFrame = 0;
 
-  const render = (time: number) => {
-    update(time);
+  const paint = () => {
+    update(0);
     renderer.render(scene, camera);
   };
 
-  // Le temps de la découpe n’avance que si la lame a de quoi trancher devant
-  // elle. Sinon on revient juste avant la coupe : le couteau reste en l’air,
-  // puis repart de lui-même dès qu’un ingrédient revient sous la lame.
-  const advance = (dt: number) => {
-    const next = elapsed + dt;
-    const which = cutWindowAt(next);
-    if (which >= 0 && !armedForCut(which)) {
-      const hold = Math.max(0, cutStartAt(which) - 0.001);
-      if (elapsed > hold) elapsed = hold;
-      waiting = true;
-      return;
-    }
-    waiting = false;
-    elapsed = next % LOOP;
-  };
-
   const draw = (now: number) => {
-    if (still) {
-      render(elapsed);
-      return;
-    }
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
     lastFrame = now;
     flow += dt;
-    advance(dt);
-    render(elapsed);
+    step(dt);
+    update(dt);
+    renderer.render(scene, camera);
     raf = requestAnimationFrame(draw);
   };
 
@@ -1708,7 +1896,7 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     if (still || running) return;
     running = true;
     lastFrame = performance.now();
-    render(elapsed);
+    paint();
     raf = requestAnimationFrame(draw);
   };
   const stop = () => {
@@ -1773,6 +1961,7 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     if (!raycaster.ray.intersectPlane(dragPlane, grabPoint)) return;
     grabGrip.copy(grip.position);
     dragging = grip;
+    held = grip;
     host.style.cursor = 'grabbing';
     try {
       host.setPointerCapture(e.pointerId);
@@ -1802,6 +1991,13 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
 
   const onUp = (e: PointerEvent) => {
     if (!dragging) return;
+    if (held === knifeGrip) {
+      knife.target = null;
+      knife.phase = 'idle';
+      knife.t = 0;
+      knife.pause = 0.6;
+    }
+    held = null;
     dragging = null;
     host.style.cursor = '';
     try {
@@ -1825,12 +2021,12 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
 
   const ro = new ResizeObserver(() => {
     fit();
-    if (still) render(elapsed);
+    if (still) paint();
   });
   ro.observe(host);
 
   // Première image immédiate, avant même l’entrée dans l’écran.
-  render(elapsed);
+  paint();
   start();
 
   return {
