@@ -1,5 +1,6 @@
 // Scène « la découpe » : un planchot en bois, une côtelette de bœuf avec son os,
-// tranchée par un couteau de chef, puis un citron coupé en deux.
+// tranchée par un couteau de chef, puis un citron coupé en deux. Autour : des
+// tranches de pastèque et des tomates cerises déjà coupées.
 // Tout est modélisé et texturé à la volée : aucune image n’est chargée.
 
 type Three = typeof import('three');
@@ -350,6 +351,276 @@ function lemonFaceTexture(THREE: Three): Texture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   return tex;
+}
+
+/* --------------------------------------------------- pastèque et tomates */
+
+const MELON_R = 0.55;
+const MELON_T = 0.26;
+const MELON_FLESH_R = MELON_R * 0.87;
+const MELON_PITH_R = MELON_R * 0.94;
+
+function melonFleshTexture(THREE: Three): Texture {
+  const S = 768;
+  const c = canvas(S);
+  const g = c.getContext('2d')!;
+  const cx = S / 2;
+  const cy = S / 2;
+  const R = S / 2 - 6;
+
+  // Chair : rose au cœur, rouge profond vers l’écorce.
+  const grd = g.createRadialGradient(cx, cy, 10, cx, cy, R);
+  grd.addColorStop(0, '#f4707f');
+  grd.addColorStop(0.5, '#e8405a');
+  grd.addColorStop(0.85, '#d42a46');
+  grd.addColorStop(1, '#bf1f39');
+  g.beginPath();
+  g.arc(cx, cy, R, 0, Math.PI * 2);
+  g.fillStyle = grd;
+  g.fill();
+
+  // Faisceaux de fibres qui partent du cœur.
+  for (let i = 0; i < 460; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r0 = Math.random() * R * 0.94;
+    const len = 16 + Math.random() * 150;
+    g.beginPath();
+    g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    g.lineTo(cx + Math.cos(a) * (r0 + len), cy + Math.sin(a) * (r0 + len));
+    g.strokeStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.1)' : 'rgba(150,16,44,0.13)';
+    g.lineWidth = 0.7 + Math.random() * 2;
+    g.stroke();
+  }
+
+  // Pulpe : cellules de jus.
+  for (let i = 0; i < 900; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = Math.sqrt(Math.random()) * R * 0.96;
+    g.fillStyle = Math.random() > 0.4
+      ? `rgba(255,214,220,${0.06 + Math.random() * 0.16})`
+      : `rgba(176,20,52,${0.05 + Math.random() * 0.14})`;
+    g.beginPath();
+    g.ellipse(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, 1.5 + Math.random() * 6, 1 + Math.random() * 4, a, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Pépins.
+  for (let i = 0; i < 84; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = Math.sqrt(Math.random()) * R * 0.8;
+    const w = 5 + Math.random() * 5;
+    const h = 2.1 + Math.random() * 2;
+    g.save();
+    g.translate(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+    g.rotate(a + Math.PI / 2 + (Math.random() - 0.5) * 0.7);
+    g.fillStyle = Math.random() > 0.22 ? '#26120f' : '#4b2418';
+    g.beginPath();
+    g.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.3)';
+    g.beginPath();
+    g.ellipse(-w * 0.22, -h * 0.28, w * 0.36, h * 0.28, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  // La forme extrudée donne des UV en coordonnées de forme : on recadre pour
+  // que la face coupée tombe pile sur le disque de la texture.
+  tex.repeat.set(1 / (2 * MELON_R), 1 / (2 * MELON_R));
+  tex.offset.set(0.5, 0.5);
+  return tex;
+}
+
+function tomatoFaceTexture(THREE: Three): Texture {
+  const S = 512;
+  const c = canvas(S);
+  const g = c.getContext('2d')!;
+  const cx = S / 2;
+  const cy = S / 2;
+  const R = S / 2 - 3;
+
+  const grd = g.createRadialGradient(cx, cy, 6, cx, cy, R);
+  grd.addColorStop(0, '#e8695f');
+  grd.addColorStop(0.6, '#d83a3a');
+  grd.addColorStop(1, '#c2202b');
+  g.beginPath();
+  g.arc(cx, cy, R, 0, Math.PI * 2);
+  g.fillStyle = grd;
+  g.fill();
+
+  // Loges de gel translucide.
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.35;
+    const gx = cx + Math.cos(a) * R * 0.44;
+    const gy = cy + Math.sin(a) * R * 0.44;
+    const gg = g.createRadialGradient(gx, gy, 2, gx, gy, R * 0.44);
+    gg.addColorStop(0, 'rgba(246,186,158,0.6)');
+    gg.addColorStop(1, 'rgba(200,60,50,0)');
+    g.fillStyle = gg;
+    g.beginPath();
+    g.arc(gx, gy, R * 0.44, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Pépins crème.
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = R * (0.32 + Math.random() * 0.48);
+    const w = 3 + Math.random() * 3.4;
+    const h = 1.6 + Math.random() * 1.6;
+    g.save();
+    g.translate(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+    g.rotate(a + Math.PI / 2);
+    g.fillStyle = 'rgba(243,229,166,0.92)';
+    g.beginPath();
+    g.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+type MelonMats = {
+  face: import('three').Material;
+  side: import('three').Material;
+  pith: import('three').Material;
+  skin: import('three').Material;
+};
+
+// Tranche « demi-lune » : chair bombée, liseré blanc, écorce verte.
+function buildMelonSlice(THREE: Three, mats: MelonMats, scale = 1): Group {
+  const group = new THREE.Group();
+
+  const fleshShape = new THREE.Shape();
+  fleshShape.moveTo(MELON_FLESH_R, 0);
+  fleshShape.absarc(0, 0, MELON_FLESH_R, 0, Math.PI, false);
+  fleshShape.lineTo(MELON_FLESH_R, 0);
+  const fleshGeo = new THREE.ExtrudeGeometry(fleshShape, {
+    depth: MELON_T * 0.84,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.01,
+    bevelSegments: 2,
+    curveSegments: 44,
+  });
+  fleshGeo.rotateX(-Math.PI / 2);
+  const flesh = new THREE.Mesh(fleshGeo, [mats.side, mats.face]);
+  flesh.castShadow = true;
+  flesh.receiveShadow = true;
+  group.add(flesh);
+
+  const band = (outer: number, inner: number, mat: import('three').Material) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(outer, 0);
+    shape.absarc(0, 0, outer, 0, Math.PI, false);
+    shape.lineTo(-inner, 0);
+    shape.absarc(0, 0, inner, Math.PI, 0, true);
+    shape.lineTo(outer, 0);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: MELON_T,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+      curveSegments: 44,
+    });
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+
+  group.add(band(MELON_PITH_R, MELON_FLESH_R * 0.99, mats.pith));
+  group.add(band(MELON_R, MELON_PITH_R * 0.995, mats.skin));
+  group.scale.setScalar(scale);
+  return group;
+}
+
+function buildTomatoHalf(
+  THREE: Three,
+  r: number,
+  skin: import('three').Material,
+  flesh: import('three').Material,
+): Group {
+  const group = new THREE.Group();
+
+  const bowl = new THREE.Mesh(
+    new THREE.SphereGeometry(r, 30, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+    skin,
+  );
+  bowl.position.y = r;
+  bowl.castShadow = true;
+  bowl.receiveShadow = true;
+  group.add(bowl);
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.985, r * 0.045, 10, 40), skin);
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = r - 0.002;
+  rim.castShadow = true;
+  group.add(rim);
+
+  const cap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.985, 46), flesh);
+  cap.rotation.x = -Math.PI / 2;
+  cap.position.y = r - 0.004;
+  cap.receiveShadow = true;
+  group.add(cap);
+
+  return group;
+}
+
+function buildTomato(
+  THREE: Three,
+  r: number,
+  skin: import('three').Material,
+  calyx: import('three').Material,
+): Group {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(r, 34, 26), skin);
+  body.scale.set(1, 0.9, 1);
+  body.position.y = r * 0.9;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  const leafShape = new THREE.Shape();
+  leafShape.moveTo(0, 0);
+  leafShape.quadraticCurveTo(r * 0.26, r * 0.26, 0, r * 0.72);
+  leafShape.quadraticCurveTo(-r * 0.26, r * 0.26, 0, 0);
+  const leafGeo = new THREE.ExtrudeGeometry(leafShape, {
+    depth: 0.006,
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.004,
+    bevelSegments: 1,
+    curveSegments: 14,
+  });
+  leafGeo.rotateX(-Math.PI / 2);
+
+  for (let i = 0; i < 5; i++) {
+    const leaf = new THREE.Mesh(leafGeo, calyx);
+    leaf.rotation.y = (i / 5) * Math.PI * 2 + 0.25;
+    leaf.position.y = r * 1.74;
+    leaf.castShadow = true;
+    group.add(leaf);
+  }
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.07, r * 0.11, r * 0.3, 10), calyx);
+  stem.position.y = r * 1.86;
+  stem.rotation.z = 0.12;
+  stem.castShadow = true;
+  group.add(stem);
+
+  return group;
 }
 
 /* ------------------------------------------------------- petits reliefs */
@@ -767,6 +1038,103 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   lemonShadow.renderOrder = 1;
   scene.add(lemonShadow);
 
+  /* --------------------------------------------------- pastèque et tomates */
+
+  const melonMats: MelonMats = {
+    face: new THREE.MeshPhysicalMaterial({
+      map: melonFleshTexture(THREE),
+      roughness: 0.3,
+      metalness: 0,
+      clearcoat: 1,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 0.9,
+    }),
+    side: new THREE.MeshPhysicalMaterial({
+      color: 0xd93a55,
+      roughness: 0.42,
+      metalness: 0,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 0.7,
+    }),
+    pith: new THREE.MeshPhysicalMaterial({
+      color: 0xeaf0cd,
+      bumpMap: relief,
+      bumpScale: 0.006,
+      roughness: 0.62,
+      metalness: 0,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.5,
+      envMapIntensity: 0.45,
+    }),
+    skin: new THREE.MeshPhysicalMaterial({
+      color: 0x35702f,
+      bumpMap: relief,
+      bumpScale: 0.012,
+      roughness: 0.44,
+      metalness: 0,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.32,
+      envMapIntensity: 0.55,
+    }),
+  };
+
+  // Trois tranches déjà coupées, alignées devant la côtelette : l’écorce fait
+  // face à la caméra, la chair reste visible sur le dessus.
+  const melonLayout: [number, number, number, number][] = [
+    [-0.85, 1.12, Math.PI - 0.12, 1],
+    [0.42, 1.2, Math.PI + 0.06, 0.92],
+    [1.62, 1.08, Math.PI - 0.2, 0.84],
+  ];
+  for (const [x, z, rot, s] of melonLayout) {
+    const slice = buildMelonSlice(THREE, melonMats, s);
+    slice.position.set(x, 0.004, z);
+    slice.rotation.y = rot;
+    scene.add(slice);
+  }
+
+  const tomatoSkinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xcf1f2c,
+    roughness: 0.2,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 0.95,
+    bumpMap: relief,
+    bumpScale: 0.006,
+  });
+  const tomatoFleshMat = new THREE.MeshPhysicalMaterial({
+    map: tomatoFaceTexture(THREE),
+    roughness: 0.26,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 0.8,
+  });
+  const calyxMat = new THREE.MeshPhysicalMaterial({
+    color: 0x4a7a2f,
+    roughness: 0.5,
+    metalness: 0,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.35,
+    envMapIntensity: 0.5,
+  });
+
+  // Deux tomates coupées et une entière, à gauche de la pastèque.
+  const tomatoLayout: [number, number, number, boolean, number][] = [
+    [-1.85, 1.2, 0.145, true, 0.5],
+    [-1.62, 1.46, 0.13, true, 1.2],
+    [-2.3, 1.3, 0.15, false, 0.9],
+  ];
+  for (const [x, z, r, isHalf, rot] of tomatoLayout) {
+    const tomato = isHalf
+      ? buildTomatoHalf(THREE, r, tomatoSkinMat, tomatoFleshMat)
+      : buildTomato(THREE, r, tomatoSkinMat, calyxMat);
+    tomato.position.set(x, 0.004, z);
+    tomato.rotation.y = rot;
+    scene.add(tomato);
+  }
+
   /* ------------------------------------------------------- poivre et sel */
 
   const pepperGeo = new THREE.IcosahedronGeometry(0.048, 2);
@@ -780,7 +1148,7 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     clearcoatRoughness: 0.35,
   });
   const pepperSpots: [number, number, number][] = [
-    [-2.4, 0.92, 1], [-1.95, 1.24, 0.85], [-2.55, 0.42, 0.9],
+    [-2.4, 0.92, 1], [-2.5, 1.52, 0.85], [-2.55, 0.42, 0.9],
     [1.15, -1.15, 0.9], [1.55, -0.95, 1.05], [2.6, -0.7, 0.9],
     [0.62, -1.32, 0.8], [-2.72, -0.35, 0.85],
   ];
