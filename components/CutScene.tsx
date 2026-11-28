@@ -45,7 +45,7 @@ export default function CutScene() {
       <p className="sr-only">
         Un couteau tranche une côtelette de bœuf sur un planchot en bois, puis coupe un citron en
         deux. Autour sont disposées des tranches de pastèque et des tomates cerises coupées en
-        deux.
+        deux ; une carafe de jus d’ananas et des morceaux d’ananas flottent au-dessus du planchot.
       </p>
 
       {failed && (

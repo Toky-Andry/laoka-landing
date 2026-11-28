@@ -1,6 +1,7 @@
 // Scène « la découpe » : un planchot en bois, une côtelette de bœuf avec son os,
 // tranchée par un couteau de chef, puis un citron coupé en deux. Autour : des
-// tranches de pastèque et des tomates cerises déjà coupées.
+// tranches de pastèque et des tomates cerises déjà coupées, une carafe de jus
+// d’ananas et des éclats d’ananas qui flottent.
 // Tout est modélisé et texturé à la volée : aucune image n’est chargée.
 
 type Three = typeof import('three');
@@ -623,6 +624,157 @@ function buildTomato(
   return group;
 }
 
+/* ------------------------------------------------------------- ananas */
+
+function pineappleTexture(THREE: Three): Texture {
+  const S = 512;
+  const c = canvas(S);
+  const g = c.getContext('2d')!;
+
+  const base = g.createLinearGradient(0, 0, S, S);
+  base.addColorStop(0, '#ffe28a');
+  base.addColorStop(0.45, '#f9cd47');
+  base.addColorStop(1, '#eeb32c');
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+
+  // Fibres charnues, dans le sens de la longueur.
+  for (let i = 0; i < 460; i++) {
+    const y = Math.random() * S;
+    const amp = 0.6 + Math.random() * 2.4;
+    g.beginPath();
+    g.moveTo(-12, y);
+    for (let x = 0; x <= S + 12; x += 14) {
+      g.lineTo(x, y + Math.sin(x * 0.045 + i * 0.7) * amp);
+    }
+    g.strokeStyle = Math.random() > 0.45
+      ? `rgba(255,248,208,${0.1 + Math.random() * 0.2})`
+      : `rgba(198,132,16,${0.06 + Math.random() * 0.16})`;
+    g.lineWidth = 0.6 + Math.random() * 2.4;
+    g.stroke();
+  }
+
+  // Petites poches de jus et cristaux de sucre.
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = Math.random() > 0.5
+      ? `rgba(255,255,225,${0.1 + Math.random() * 0.25})`
+      : `rgba(206,138,26,${0.06 + Math.random() * 0.14})`;
+    g.beginPath();
+    g.ellipse(Math.random() * S, Math.random() * S, 1.4 + Math.random() * 6, 0.8 + Math.random() * 2.6, Math.random() * Math.PI, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  return colorTexture(THREE, c, 2);
+}
+
+// Quartier d’ananas : pointe au centre, dos bombé.
+function buildPineappleChunk(
+  THREE: Three,
+  face: import('three').Material,
+  side: import('three').Material,
+  scale = 1,
+): Group {
+  const R = 0.3;
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(R, 0);
+  shape.absarc(0, 0, R, 0, 0.95, false);
+  shape.lineTo(0, 0);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.15,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.016,
+    bevelSegments: 2,
+    curveSegments: 26,
+  });
+  geo.center();
+  geo.rotateX(-Math.PI / 2);
+
+  const mesh = new THREE.Mesh(geo, [side, face]);
+  mesh.castShadow = true;
+
+  const group = new THREE.Group();
+  group.add(mesh);
+  group.scale.setScalar(scale);
+  return group;
+}
+
+// Rondelle d’ananas évidée.
+function buildPineappleRing(
+  THREE: Three,
+  face: import('three').Material,
+  side: import('three').Material,
+  scale = 1,
+): Group {
+  const R = 0.27;
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, R, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, R * 0.32, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.11,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.01,
+    bevelSegments: 2,
+    curveSegments: 40,
+  });
+  geo.center();
+  geo.rotateX(-Math.PI / 2);
+
+  const mesh = new THREE.Mesh(geo, [side, face]);
+  mesh.castShadow = true;
+
+  const group = new THREE.Group();
+  group.add(mesh);
+  group.scale.setScalar(scale);
+  return group;
+}
+
+/* --------------------------------------------------------- carafe de jus */
+
+function buildCarafe(
+  THREE: Three,
+  glass: import('three').Material,
+  juice: import('three').Material,
+): Group {
+  const group = new THREE.Group();
+
+  const profile = [
+    [0.015, 0], [0.19, 0.004], [0.262, 0.03], [0.3, 0.1], [0.318, 0.3],
+    [0.308, 0.44], [0.272, 0.58], [0.204, 0.69], [0.186, 0.77], [0.212, 0.84],
+    [0.248, 0.88], [0.232, 0.905],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+
+  const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 64), glass);
+  group.add(body);
+
+  // Le jus : même galbe, arrêté sous le goulot.
+  const juiceProfile = [
+    [0.015, 0.012], [0.2, 0.02], [0.262, 0.045], [0.288, 0.11], [0.3, 0.3],
+    [0.29, 0.43], [0.256, 0.55], [0.015, 0.56],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+
+  const liquid = new THREE.Mesh(new THREE.LatheGeometry(juiceProfile, 56), juice);
+  liquid.castShadow = true;
+  group.add(liquid);
+
+  const handlePts = [
+    [0.3, 0.8], [0.44, 0.75], [0.49, 0.6], [0.44, 0.45], [0.31, 0.38],
+  ].map(([x, y]) => new THREE.Vector3(x, y, 0));
+  const handle = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(handlePts), 48, 0.02, 10, false),
+    glass,
+  );
+  group.add(handle);
+
+  return group;
+}
+
 /* ------------------------------------------------------- petits reliefs */
 
 function fineBump(THREE: Three): Texture {
@@ -742,7 +894,8 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  Object.assign(renderer.domElement.style, { width: '100%', height: '100%', display: 'block' });
+  Object.assign(renderer.domElement.style, { width: '100%', height: '100%', display: 'block', touchAction: 'pan-y' });
+  host.style.userSelect = 'none';
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -969,6 +1122,7 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   steakShadow.rotation.x = -Math.PI / 2;
   steakShadow.position.set(0, 0.006, 0.03);
   steakShadow.renderOrder = 1;
+  steakShadow.userData.noPick = true;
   steak.add(steakShadow);
 
   /* ------------------------------------------------------------------ citron */
@@ -1034,9 +1188,10 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
 
   const lemonShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.05), contactMat);
   lemonShadow.rotation.x = -Math.PI / 2;
-  lemonShadow.position.set(LEMON_X, 0.006, 0.08);
+  lemonShadow.position.set(0, 0.006, 0);
   lemonShadow.renderOrder = 1;
-  scene.add(lemonShadow);
+  lemonShadow.userData.noPick = true;
+  lemon.add(lemonShadow);
 
   /* --------------------------------------------------- pastèque et tomates */
 
@@ -1086,11 +1241,13 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     [0.42, 1.2, Math.PI + 0.06, 0.92],
     [1.62, 1.08, Math.PI - 0.2, 0.84],
   ];
+  const melonSlices: Group[] = [];
   for (const [x, z, rot, s] of melonLayout) {
     const slice = buildMelonSlice(THREE, melonMats, s);
     slice.position.set(x, 0.004, z);
     slice.rotation.y = rot;
     scene.add(slice);
+    melonSlices.push(slice);
   }
 
   const tomatoSkinMat = new THREE.MeshPhysicalMaterial({
@@ -1126,6 +1283,7 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     [-1.62, 1.46, 0.13, true, 1.2],
     [-2.3, 1.3, 0.15, false, 0.9],
   ];
+  const tomatoes: Group[] = [];
   for (const [x, z, r, isHalf, rot] of tomatoLayout) {
     const tomato = isHalf
       ? buildTomatoHalf(THREE, r, tomatoSkinMat, tomatoFleshMat)
@@ -1133,6 +1291,79 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     tomato.position.set(x, 0.004, z);
     tomato.rotation.y = rot;
     scene.add(tomato);
+    tomatoes.push(tomato);
+  }
+
+  /* ------------------------------------------- carafe et ananas qui flottent */
+
+  const pineappleMat = new THREE.MeshPhysicalMaterial({
+    map: pineappleTexture(THREE),
+    roughness: 0.3,
+    metalness: 0,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 0.85,
+    sheen: 0.45,
+    sheenColor: new THREE.Color(0xfff2b0),
+    sheenRoughness: 0.55,
+  });
+  const pineappleSideMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf3c03c,
+    roughness: 0.34,
+    metalness: 0,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 0.8,
+  });
+
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    metalness: 0,
+    roughness: 0.04,
+    transparent: true,
+    opacity: 0.26,
+    depthWrite: false,
+    clearcoat: 1,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 2,
+    side: THREE.DoubleSide,
+  });
+  const juiceMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf0b32a,
+    roughness: 0.18,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.95,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.1,
+    side: THREE.DoubleSide,
+  });
+
+  const carafe = buildCarafe(THREE, glassMat, juiceMat);
+  carafe.scale.setScalar(1.55);
+  const carafeBaseY = 0.95;
+  carafe.position.set(2.7, carafeBaseY, -0.85);
+  scene.add(carafe);
+
+  // Éclats d’ananas en orbite autour du planchot.
+  type Floater = { mesh: Group; phase: number; speed: number; rx: number; rz: number; y: number; bob: number };
+  const floaters: Floater[] = [];
+  const floaterPlan: [number, number, 'ring' | 'chunk', number][] = [
+    [0.55, 1.72, 'ring', 1],
+    [1.5, 2.06, 'chunk', 0.95],
+    [2.6, 1.58, 'chunk', 1.1],
+    [3.7, 1.92, 'ring', 0.86],
+    [4.7, 1.66, 'chunk', 1],
+    [5.6, 2.12, 'chunk', 0.82],
+  ];
+  for (const [phase, y, kind, s] of floaterPlan) {
+    const mesh = kind === 'ring'
+      ? buildPineappleRing(THREE, pineappleMat, pineappleSideMat, s)
+      : buildPineappleChunk(THREE, pineappleMat, pineappleSideMat, s);
+    mesh.position.set(Math.cos(phase) * 3.4, y, Math.sin(phase) * 2.4);
+    scene.add(mesh);
+    floaters.push({ mesh, phase, speed: 0.11, rx: 3.4, rz: 2.4, y, bob: 0.8 + (phase % 1) * 0.5 });
   }
 
   /* ------------------------------------------------------- poivre et sel */
@@ -1179,6 +1410,33 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   knifePivot.add(knifeTilt);
   scene.add(knifePivot);
 
+  /* --------------------------------------------------- objets manipulables */
+
+  // Chaque objet déplaçable est emballé dans un « grip » à l’origine : on
+  // déplace le grip, et l’animation interne continue comme si de rien n’était.
+  const pickables: Mesh[] = [];
+  const makeGrip = (obj: Group) => {
+    const parent = obj.parent;
+    if (!parent) return null;
+    const grip = new THREE.Group();
+    grip.userData.grip = true;
+    parent.add(grip);
+    grip.add(obj);
+    obj.traverse((o) => {
+      const mesh = o as Mesh;
+      if (mesh.isMesh && !o.userData.noPick) pickables.push(mesh);
+    });
+    return grip;
+  };
+
+  const steakGrip = makeGrip(steak)!;
+  const lemonGrip = makeGrip(lemon)!;
+  melonSlices.forEach(makeGrip);
+  tomatoes.forEach(makeGrip);
+  makeGrip(carafe);
+  floaters.forEach((f) => makeGrip(f.mesh));
+  const knifeGrip = makeGrip(knifePivot)!;
+
   /* ------------------------------------------------------------- chronologie */
 
   const CUT_LEN = 0.95;
@@ -1199,8 +1457,61 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
   const HOVER = 1.52;
   const CUT_Y = 0.34;
 
+  /* ------------------------------------------------- rien devant la lame */
+
+  // La lame est un plan vertical : elle couvre la profondeur du planchot en z
+  // et son tranchant se trouve à x = position du manche + décalage local. On
+  // ne tranche donc que si un ingrédient se trouve réellement sous ce plan.
+  const BLADE_HALF_Z = 1.36;
+  const STEAK_REACH_X = 1.45;
+  const STEAK_REACH_Z = 0.95;
+  const LEMON_REACH_X = 0.5;
+  const LEMON_REACH_Z = 0.55;
+
+  const bladeOver = (bladeX: number, cx: number, cz: number, hx: number, hz: number) => {
+    const zMin = knifeGrip.position.z - BLADE_HALF_Z;
+    const zMax = knifeGrip.position.z + BLADE_HALF_Z;
+    return Math.abs(bladeX - cx) <= hx && zMax >= cz - hz && zMin <= cz + hz;
+  };
+
+  // 0 à 2 : les trois coupes de la côtelette ; 3 : le citron.
+  const armedForCut = (which: number) => {
+    if (which === 3) {
+      return bladeOver(
+        knifeGrip.position.x + LEMON_X,
+        lemonGrip.position.x + lemon.position.x,
+        lemonGrip.position.z + lemon.position.z,
+        LEMON_REACH_X,
+        LEMON_REACH_Z,
+      );
+    }
+    return bladeOver(
+      knifeGrip.position.x + cuts[which],
+      steakGrip.position.x + steak.position.x,
+      steakGrip.position.z + steak.position.z,
+      STEAK_REACH_X,
+      STEAK_REACH_Z,
+    );
+  };
+
+  const cutStartAt = (which: number) => (which === 3 ? lemonMoveEnd : startAt(which));
+  const cutEndAt = (which: number) => (which === 3 ? lemonCutEnd : cutEnd[which]);
+
+  // Quelle coupe est en cours à l’instant t ? (-1 : aucune)
+  const cutWindowAt = (t: number) => {
+    for (let i = 0; i < 3; i++) if (t >= cutStartAt(i) && t < cutEndAt(i)) return i;
+    return t >= cutStartAt(3) && t < cutEndAt(3) ? 3 : -1;
+  };
+
+  // Vrai quand le couteau attend, lame au-dessus du planchot, faute de matière.
+  let waiting = false;
+  let knifeY = 2;
+
   const pointer = { x: 0, y: 0 };
   const target = { x: 0, y: 0 };
+  // Temps continu, indépendant de la boucle de la découpe : les objets qui
+  // flottent ne sautent pas au redémarrage du cycle.
+  let flow = 0;
 
   const update = (t: number) => {
     // ---- Couteau
@@ -1264,7 +1575,17 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
       ky = 2 + Math.sin(u * Math.PI * 2) * 0.04 * smooth(u);
     }
 
-    knifePivot.position.set(kx, ky, 0);
+    // Rien à trancher : la lame se stabilise en l’air et cesse de scier.
+    if (waiting) {
+      ky = HOVER + Math.sin(flow * 1.7) * 0.03;
+      saw = 0;
+      tilt = -0.05 - Math.sin(flow * 1.1) * 0.015;
+    }
+
+    // Léger lissage : la lame monte et descend sans à-coup quand on retire ou
+    // ramène un ingrédient sous elle.
+    knifeY += (ky - knifeY) * 0.22;
+    knifePivot.position.set(kx, knifeY, 0);
     knifeTilt.position.x = saw;
     knifeTilt.rotation.z = tilt;
 
@@ -1295,6 +1616,25 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     halves[1].position.z = 0.09 * open;
     halves[0].rotation.y = -0.17 * open;
     halves[1].rotation.y = 0.17 * open;
+
+    // ---- Carafe de jus et éclats d’ananas : ils flottent.
+    carafe.position.y = carafeBaseY + Math.sin(flow * 0.9) * 0.045;
+    carafe.rotation.y = Math.sin(flow * 0.3) * 0.5;
+    carafe.rotation.z = Math.sin(flow * 0.7 + 1.1) * 0.02;
+
+    for (const f of floaters) {
+      const a = f.phase + flow * f.speed;
+      f.mesh.position.set(
+        Math.cos(a) * f.rx,
+        f.y + Math.sin(flow * f.bob + f.phase) * 0.08,
+        Math.sin(a) * f.rz,
+      );
+      f.mesh.rotation.set(
+        Math.sin(flow * 0.6 + f.phase) * 0.28,
+        a * 1.6 + f.phase,
+        Math.cos(flow * 0.5 + f.phase) * 0.22,
+      );
+    }
 
     // ---- Caméra : léger balancement + parallaxe à la souris.
     pointer.x += (target.x - pointer.x) * 0.055;
@@ -1335,6 +1675,22 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     renderer.render(scene, camera);
   };
 
+  // Le temps de la découpe n’avance que si la lame a de quoi trancher devant
+  // elle. Sinon on revient juste avant la coupe : le couteau reste en l’air,
+  // puis repart de lui-même dès qu’un ingrédient revient sous la lame.
+  const advance = (dt: number) => {
+    const next = elapsed + dt;
+    const which = cutWindowAt(next);
+    if (which >= 0 && !armedForCut(which)) {
+      const hold = Math.max(0, cutStartAt(which) - 0.001);
+      if (elapsed > hold) elapsed = hold;
+      waiting = true;
+      return;
+    }
+    waiting = false;
+    elapsed = next % LOOP;
+  };
+
   const draw = (now: number) => {
     if (still) {
       render(elapsed);
@@ -1342,7 +1698,8 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     }
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
     lastFrame = now;
-    elapsed = (elapsed + dt) % LOOP;
+    flow += dt;
+    advance(dt);
     render(elapsed);
     raf = requestAnimationFrame(draw);
   };
@@ -1351,38 +1708,119 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     if (still || running) return;
     running = true;
     lastFrame = performance.now();
+    render(elapsed);
     raf = requestAnimationFrame(draw);
   };
   const stop = () => {
     running = false;
     cancelAnimationFrame(raf);
   };
-
+  // La scène démarre d’elle-même au montage et se relance seule : entrée dans
+  // le champ (un peu avant, pour qu’elle tourne déjà quand on arrive), retour
+  // sur l’onglet, focus de la fenêtre, restauration depuis le cache.
   const io = new IntersectionObserver(([entry]) => {
     onScreen = entry.isIntersecting;
     if (onScreen && pageOpen) start();
     else stop();
-  }, { threshold: 0.05 });
+  }, { threshold: 0, rootMargin: '260px 0px' });
   io.observe(host);
 
-  const onVisibility = () => {
+  const resume = () => {
     pageOpen = !document.hidden;
     if (pageOpen) start();
     else stop();
   };
-  document.addEventListener('visibilitychange', onVisibility);
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('focus', resume);
+  window.addEventListener('pageshow', resume);
+
+  /* ------------------------------------------------------- glisser-déposer */
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const dragPlane = new THREE.Plane();
+  const hitPoint = new THREE.Vector3();
+  const grabPoint = new THREE.Vector3();
+  const grabGrip = new THREE.Vector3();
+  const dragNormal = new THREE.Vector3(0, 1, 0);
+  let dragging: Group | null = null;
+
+  const aim = (clientX: number, clientY: number) => {
+    const r = host.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    ndc.x = ((clientX - r.left) / r.width) * 2 - 1;
+    ndc.y = -((clientY - r.top) / r.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    return true;
+  };
+
+  const pickAt = (clientX: number, clientY: number): Group | null => {
+    if (!aim(clientX, clientY)) return null;
+    const hits = raycaster.intersectObjects(pickables, false);
+    if (!hits.length) return null;
+    let o: import('three').Object3D | null = hits[0].object;
+    while (o && !o.userData.grip) o = o.parent;
+    return o ? (o as Group) : null;
+  };
+
+  const onDown = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const grip = pickAt(e.clientX, e.clientY);
+    if (!grip) return;
+    const box = new THREE.Box3().setFromObject(grip);
+    const y = (box.min.y + box.max.y) / 2;
+    dragPlane.setFromNormalAndCoplanarPoint(dragNormal, new THREE.Vector3(0, y, 0));
+    if (!raycaster.ray.intersectPlane(dragPlane, grabPoint)) return;
+    grabGrip.copy(grip.position);
+    dragging = grip;
+    host.style.cursor = 'grabbing';
+    try {
+      host.setPointerCapture(e.pointerId);
+    } catch {
+      /* capture non disponible : le glisser marche quand même */
+    }
+  };
 
   const onMove = (e: PointerEvent) => {
     const r = host.getBoundingClientRect();
     if (!r.width || !r.height) return;
+
+    if (dragging) {
+      if (aim(e.clientX, e.clientY) && raycaster.ray.intersectPlane(dragPlane, hitPoint)) {
+        const nx = grabGrip.x + (hitPoint.x - grabPoint.x);
+        const nz = grabGrip.z + (hitPoint.z - grabPoint.z);
+        dragging.position.x = Math.max(-4.6, Math.min(4.6, nx));
+        dragging.position.z = Math.max(-3.4, Math.min(3.4, nz));
+      }
+      return;
+    }
+
     target.x = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
     target.y = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+    host.style.cursor = pickAt(e.clientX, e.clientY) ? 'grab' : '';
   };
+
+  const onUp = (e: PointerEvent) => {
+    if (!dragging) return;
+    dragging = null;
+    host.style.cursor = '';
+    try {
+      host.releasePointerCapture(e.pointerId);
+    } catch {
+      /* rien à relâcher */
+    }
+  };
+
   const onLeave = () => {
     target.x = 0;
     target.y = 0;
+    if (!dragging) host.style.cursor = '';
   };
+
+  host.addEventListener('pointerdown', onDown);
   host.addEventListener('pointermove', onMove);
+  host.addEventListener('pointerup', onUp);
+  host.addEventListener('pointercancel', onUp);
   host.addEventListener('pointerleave', onLeave);
 
   const ro = new ResizeObserver(() => {
@@ -1400,9 +1838,15 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
       stop();
       io.disconnect();
       ro.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pageshow', resume);
+      host.removeEventListener('pointerdown', onDown);
       host.removeEventListener('pointermove', onMove);
+      host.removeEventListener('pointerup', onUp);
+      host.removeEventListener('pointercancel', onUp);
       host.removeEventListener('pointerleave', onLeave);
+      host.style.cursor = '';
 
       scene.traverse((o) => {
         const mesh = o as Mesh;
