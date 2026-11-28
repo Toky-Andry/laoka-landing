@@ -944,8 +944,8 @@ export async function mountCutScene(host: HTMLElement): Promise<CutSceneHandle> 
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     const halfFov = (camera.fov * Math.PI) / 360;
-    const needW = 7.7;
-    const needH = 5.15;
+    const needW = 8.55;
+    const needH = 5.7;
     const dH = needH / 2 / Math.tan(halfFov);
     const dW = needW / 2 / (Math.tan(halfFov) * camera.aspect);
     baseDist = Math.max(dH, dW);

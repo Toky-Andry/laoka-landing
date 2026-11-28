@@ -5,6 +5,7 @@ import type { CutSceneHandle } from '@/lib/three-cut-scene';
 export default function CutScene() {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const el = host.current;
@@ -20,6 +21,7 @@ export default function CutScene() {
           return;
         }
         handle = h;
+        setReady(true);
       })
       .catch(() => {
         if (!dead) setFailed(true);
@@ -32,8 +34,13 @@ export default function CutScene() {
   }, []);
 
   return (
-    <div className="relative mx-auto w-full max-w-[1440px]">
-      <div ref={host} className="aspect-[4/3] w-full md:aspect-[16/9]" />
+    <div className="relative mx-auto w-full max-w-[1080px] px-2 sm:px-4">
+      <div
+        ref={host}
+        className={`aspect-[4/3] w-full transition-opacity duration-1000 ease-out md:aspect-[16/9] ${
+          ready ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
 
       <p className="sr-only">
         Un couteau tranche une côtelette de bœuf sur un planchot en bois, puis coupe un citron en
